@@ -14,6 +14,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The reviewer defaults to GPT-6.3 Astra (`gpt-6.3-astra`), released on 11 December, instead
+  of GPT-6.2 Astra, whose reviews had begun to use up the five-hour limit of ChatGPT Plus in
+  the middle of a run. On Plus, Pro and Business OpenAI includes three times the usage for
+  it, at the same price per token. `FACTORY_REVIEW_MODEL` still overrides it. A rerun
+  restarts a live reviewer on the new model, its session kept.
 - The README sent new users to herdr.dev, which now leads with Herdr's desktop app. That
   app does not provide the `herdr` command Factory drives, so Factory would stop with
   "missing prerequisite: herdr". The README now names Herdr TUI, the terminal app, and
