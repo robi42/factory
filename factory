@@ -1706,23 +1706,42 @@ pr_checks() {
   return 0
 }
 
-# pr_body: the pull request's description: the task, what the run proves, the plan, your answers
+# pr_body: the pull request's description: the task, what the run proves, the plan, your answers.
+# GitHub refuses one of more than 65,536 characters: of a plan too long for that, the first lines
+# go in, as many as fit.
 pr_body() {
+  local task=${TASK_DESC:-$TASK_TITLE} checks answers plan room title=Plan
+  checks=$(pr_checks)
+  answers=$(decisions_block)
+  plan=$(cat "$WT/$RUN_DIR/plan.md" 2>/dev/null || printf 'no plan file')
+  room=$((65000 - ${#task} - ${#checks} - ${#answers})) # the lines around them take the rest
+  if ((${#plan} > room)); then
+    title="Plan, cut short: it has ${#plan} characters, more than fit here; all of it is in the task's worktree until factory clean, in $RUN_DIR/plan.md"
+    plan=$(lines_within "$room" <<<"$plan")
+  fi
   cat <<B
-${TASK_DESC:-$TASK_TITLE}
+$task
 
 Bead $TASK_ID.
 
-$(pr_checks)
+$checks
 
 <details>
-<summary>Plan</summary>
+<summary>$title</summary>
 
-$(cat "$WT/$RUN_DIR/plan.md" 2>/dev/null || printf 'no plan file')
+$plan
 
 </details>
-$(decisions_block)
+$answers
 B
+}
+
+# lines_within max: the first lines on stdin, as many as fit in so many characters; a code block
+# they leave open is closed, or it would take in what follows
+lines_within() {
+  awk -v max="$1" '{ n += length($0) + 1 } n > max { exit } { print }
+    match($0, /^[[:space:]]*(```+|~~~+)/) { fence = fence ? "" : substr($0, 1, RLENGTH) }
+    END { if (fence) print fence }'
 }
 
 # decisions_block: the human's answers on the task, as Factory keeps them, for the pull request,

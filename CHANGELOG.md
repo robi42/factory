@@ -31,6 +31,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   next prompt took it; the session then stayed on Luna after the limit reset, and Luna's
   reviews counted. Factory now starts the reviewer with that offer turned off, and a rerun
   restarts a live one without it, on its model again.
+- A task whose plan was long could not be finished: GitHub refuses a pull request whose
+  description has more than 65,536 characters, the whole plan went into it, and the run
+  failed with the branch pushed and no pull request. Of such a plan the first lines go in
+  now, as many as fit, and the heading says where all of it is.
 
 ## [0.3.5] - 2026-11-18
 

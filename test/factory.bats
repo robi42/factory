@@ -1404,6 +1404,31 @@ IN
   [[ $output == *"passed (gate-2)"*"review-2: APPROVE"*"review-2-plan: REVISE"*"Protected paths allowed by the human: .factory/gate, bin"* ]]
 }
 
+@test "pr_body: a plan longer than GitHub takes is cut at a line, its open code block closed, and the rest of the description kept" {
+  fake_task
+  WT=$TMP
+  TASK_DESC="details"
+  mkdir -p "$TMP/$RUN_DIR" "$TASK_STATE"
+  pr_checks() { printf -- '- Gate: passed\n'; }
+  printf -- '- 2026-12-19 14:56 build approved\n' >"$TASK_STATE/decisions.md"
+  { # some 76,000 characters, as a real one had; the cut falls in an indented code block
+    printf '# The plan\n\n- in a list:\n\n  ```bash\n'
+    for ((i = 0; i < 1900; i++)); do printf '  echo "line %s of a long code block"\n' "$i"; done
+    printf '  ```\n\n## The end\n'
+  } >"$TMP/$RUN_DIR/plan.md"
+  [ "$(wc -m <"$TMP/$RUN_DIR/plan.md")" -gt 70000 ]
+  run pr_body
+  [ "$status" -eq 0 ]
+  ((${#output} <= 65536 && ${#output} > 64000))
+  [[ $output == "details"*"Gate: passed"*"<summary>Plan, cut short: it has "*" characters, more than fit here; all of it is in the task's worktree until factory clean, in $RUN_DIR/plan.md</summary>"*"# The plan"* ]]
+  [[ $output != *"## The end"* ]]
+  [[ $output == *'of a long code block"'$'\n''  ```'$'\n\n''</details>'*"<summary>Decisions</summary>"*"14:56 build approved"* ]]
+  # one that fits goes in whole
+  printf '# The plan\n\n~~~\ncode\n~~~\n\n## The end\n' >"$TMP/$RUN_DIR/plan.md"
+  run pr_body
+  [[ $output == *"<summary>Plan</summary>"$'\n\n'"$(cat "$TMP/$RUN_DIR/plan.md")"$'\n\n'"</details>"* ]]
+}
+
 @test "guard: the human's own .factory/env may lie untracked in the main checkout, not in a task's worktree" {
   make_repo
   printf 'echo hello\n' >"$REPO/run.sh"
