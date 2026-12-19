@@ -24,6 +24,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   "missing prerequisite: herdr". The README now names Herdr TUI, the terminal app, and
   links to its page.
 
+### Fixed
+
+- A reviewer near a Codex usage limit went on as GPT-6-Luna at medium effort. From 90% of a
+  limit on, Codex offers that switch after a turn, chosen already, and the Enter of Factory's
+  next prompt took it; the session then stayed on Luna after the limit reset, and Luna's
+  reviews counted. Factory now starts the reviewer with that offer turned off, and a rerun
+  restarts a live one without it, on its model again.
+
 ## [0.3.5] - 2026-11-18
 
 Upgrading from 0.3.x: on each machine, `mise use -g github:gastownhall/beads@1.3.4`, then

@@ -4157,6 +4157,7 @@ EOF
   [[ $output == *"started toy-1-build claude p1 --resume s-build --model $FACTORY_BUILD_MODEL --effort $FACTORY_BUILD_EFFORT"*"--settings $WT/$RUN_DIR/hooks-build.json --name build"*"prompt box of toy-1-build"* ]]
   [[ $output != *"colour"* ]] # the colour comes back with the session; a /color now could lose its Enter
   [[ $output == *"started toy-1-review codex p3 resume -m $FACTORY_REVIEW_MODEL -a never -s workspace-write --search -c"*" s-review"* ]]
+  [[ $output == *" -c notice.hide_rate_limit_model_nudge=true "*" s-review"* ]] # no dialog near a limit for the next prompt's Enter to take
   [ "$(grep -c '^agent prompt' "$TMP/herdr.log")" -eq 3 ]
   [ -s "$WT/$RUN_DIR/hooks-plan.json" ]
   [ -s "$WT/$RUN_DIR/hooks-build.json" ]

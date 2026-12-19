@@ -2947,8 +2947,11 @@ launch_args() {
     plan) AGENT_ARGS=(--model "$FACTORY_PLAN_MODEL" --effort "$FACTORY_PLAN_EFFORT" --permission-mode "$FACTORY_CLAUDE_PERMISSIONS" --settings "$WT/$RUN_DIR/hooks-plan.json" --name plan) ;;
     build) AGENT_ARGS=(--model "$FACTORY_BUILD_MODEL" --effort "$FACTORY_BUILD_EFFORT" --permission-mode "$FACTORY_CLAUDE_PERMISSIONS" --settings "$WT/$RUN_DIR/hooks-build.json" --name build) ;;
     review)
+      # the notice: from 90% of a usage limit on, Codex offers a smaller model after a turn, the
+      # switch chosen already, and the Enter of Factory's next prompt would take it
       AGENT_ARGS=(-m "$FACTORY_REVIEW_MODEL" -a never -s workspace-write --search
         -c "model_reasoning_effort=\"$FACTORY_REVIEW_EFFORT\""
+        -c notice.hide_rate_limit_model_nudge=true
         -c "projects={\"$2\"={trust_level=\"trusted\"}}"
         -c "sandbox_workspace_write.writable_roots=[\"$2/.beads\"]")
       ;;
