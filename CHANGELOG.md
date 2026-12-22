@@ -14,6 +14,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The builder defaults to Opus 5.6 (`claude-opus-5-6`), released on 21 December, instead of
+  Opus 5.5, at the same price per token. It needs Claude Code 2.1.354 or later, and on an
+  Enterprise plan an admin has to allow it first: until then Claude Code starts the builder
+  on a model that is allowed. `FACTORY_BUILD_MODEL` still overrides it. A rerun restarts a
+  live builder on the new model, its session kept.
 - The reviewer defaults to GPT-6.3 Astra (`gpt-6.3-astra`), released on 11 December, instead
   of GPT-6.2 Astra, whose reviews had begun to use up the five-hour limit of ChatGPT Plus in
   the middle of a run. On Plus, Pro and Business OpenAI includes three times the usage for

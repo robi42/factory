@@ -17,7 +17,7 @@ FACTORY_VERSION=0.3.5
 # ones the environment left unset (load_repo_env); flags override both.
 ENV_KNOBS=$(compgen -A variable FACTORY_)
 : "${FACTORY_PLAN_MODEL:=claude-fable-5-2}"
-: "${FACTORY_BUILD_MODEL:=claude-opus-5-5}"
+: "${FACTORY_BUILD_MODEL:=claude-opus-5-6}"
 : "${FACTORY_REVIEW_MODEL:=gpt-6.3-astra}"
 : "${FACTORY_PLAN_EFFORT:=max}"
 : "${FACTORY_BUILD_EFFORT:=xhigh}"
