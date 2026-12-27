@@ -40,6 +40,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   description has more than 65,536 characters, the whole plan went into it, and the run
   failed with the branch pushed and no pull request. Of such a plan the first lines go in
   now, as many as fit, and the heading says where all of it is.
+- The README added grep.app to Claude Code for one repo only, the one you were in when you
+  ran its line, so the planner and the builder went without it in every other. The line now
+  adds it for all of them: `claude mcp add --scope user --transport http grep_app
+  https://mcp.grep.app`. The README also says that Context7's plugin gives them nothing
+  until you have signed in to it once, through `/mcp`.
 
 ## [0.3.5] - 2026-11-18
 

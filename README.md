@@ -564,10 +564,14 @@ Codex applies to every run.
 
 ```sh
 claude plugin install context7@claude-plugins-official
-claude mcp add --transport http grep_app https://mcp.grep.app
+claude mcp add --scope user --transport http grep_app https://mcp.grep.app
 codex mcp add context7 --url https://mcp.context7.com/mcp
 codex mcp add grep_app --url https://mcp.grep.app
 ```
+
+Without `--scope user`, Claude Code adds a server for the repo you are in only. Context7's
+plugin gives the Claude Code agents nothing until you have signed in to it once, through
+`/mcp`.
 
 Codex runs without approvals in Factory, so give grep.app a pass in `~/.codex/config.toml`:
 
