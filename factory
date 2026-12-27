@@ -599,13 +599,13 @@ await_answer() {
     if gate_dialog_shown "$name"; then
       esc_question "$name"
       log "$name: dismissed an approval dialog no gate waits for"
-      pause_for_pane_reply # its reply to the dismissal gets under way, for wait_for to see it end
     else
       attention "$name" "is waiting for your input"
       t0=$(time_mark)
       while asking "$name"; do sleep "$POLL_SECONDS"; done
       metric question agent "${name##*-}" secs "$(secs_since "$t0")"
     fi
+    pause_for_pane_reply
     status=$(wait_for "$name" "$TURN_TIMEOUT_MS" idle "done" blocked)
     [[ $status != blocked ]] || unblock "$name"
   done
@@ -626,6 +626,7 @@ unblock() {
     # once answered, its turn goes on to its end, or it asks again
     wait_for "$name" "$TURN_TIMEOUT_MS" working idle "done" >/dev/null
     metric question agent "${name##*-}" secs "$(secs_since "$t0")"
+    pause_for_pane_reply
     status=$(wait_for "$name" "$TURN_TIMEOUT_MS" idle "done" blocked)
   done
 }
@@ -2075,6 +2076,13 @@ Fix the cause (no skipped tests, suppressions or swallowed errors, and no change
 P
 }
 
+# guard_ask_prompt: after a turn on the guardrails' findings that changed nothing they check
+guard_ask_prompt() {
+  cat <<P
+Nothing the guardrails check has changed since. If only the human can settle it, as when a commit cannot be signed until they unlock the signer, ask them with your AskUserQuestion tool and finish the work once they have answered; else fix it now. Reply with just DONE.
+P
+}
+
 # review_prompt round [human's note]
 review_prompt() {
   cat <<P
@@ -2495,8 +2503,10 @@ no_terminal_hint() {
   log "no terminal to answer from; waiting for your answer $where: !fy approve, !fy reject '<note>' or !fy abort (or factory approve ${TASK_REPO:-<repo>} $TASK_ID)"
 }
 
-# pause_for_pane_reply: Claude Code replies to a command typed after a ! in its pane once the
-# command ends; a moment for that reply to get under way, so that the next ask waits for it
+# pause_for_pane_reply: a moment for an agent to go on after the human did something in its
+# pane, a command typed after a !, or a dialog answered or dismissed: until it does, Herdr
+# reads it as idle, which the wait that comes next would take for the end of its turn (seen
+# live: the guardrails ran 4 s before the commit the human had just unlocked the signer for)
 pause_for_pane_reply() { sleep 5; }
 
 # role_of plan|build -> planner or builder
@@ -3212,8 +3222,10 @@ approve_plan() {
 # the last if need be, as the reviewers often object to what a note changed, and fixing that
 # takes rounds too. A turn of the builder's after the guardrails failed that changes nothing
 # they check (work_state) ends the rounds, to hand over: what they found is then the human's
-# to fix, as a commit that cannot be signed while the signer is locked. So does a first turn
-# on the plan that changes nothing, before any round: the builder did not build, as when it
+# to fix, as a commit that cannot be signed while the signer is locked. A builder tells the
+# human so in words and ends its turn, so where the human answers (FACTORY_APPROVAL=ask) it is
+# first told, once, to ask them in a dialog, which the run waits for. A first turn on the plan
+# that changes nothing hands over too, before any round: the builder did not build, as when it
 # lacks code the plan builds on. Sets ROUND VERDICT STALLED.
 build_phase() {
   local repo=$1 violations rc limit=$FACTORY_ROUNDS gate_log note="" out work
@@ -3251,6 +3263,9 @@ build_phase() {
       warn "guardrails: $violations"
       work=$(work_state)
       ask "$BUILD_AGENT" "$(guard_fix_prompt "$violations")"
+      if [[ $FACTORY_APPROVAL == ask && $(work_state) == "$work" ]]; then
+        ask "$BUILD_AGENT" "$(guard_ask_prompt)"
+      fi
       if [[ $(work_state) == "$work" ]]; then
         STALLED="the guardrails failed ($GUARD_FAILED) and the builder's turn after that changed nothing they check"
         warn "$STALLED"
@@ -3293,12 +3308,14 @@ build_phase() {
   ((ROUND <= limit)) || ROUND=$limit # the loop ends one past the last round, but where it stalled
 }
 
-# finish_task repo: memories, then close the bead (with PR and Copilot review) or hand over.
+# finish_task repo: memories, then close the bead (with PR and Copilot review) or hand over. A
+# build that stalled hands over at once: a turn after its last check could still commit what
+# the hand-over says is missing (seen live), and the memories come when the task is taken up again.
 finish_task() {
   local repo=$1 next="merge $BRANCH" copilot="" violations left out
   local summary="branch $BRANCH, worktree $WT, herdr workspace $WS, rounds used: $ROUND, verdict: ${VERDICT:-none}${STALLED:+; $STALLED}"
   PR_URL=""
-  ask "$BUILD_AGENT" "$(memory_prompt)"
+  [[ -n ${STALLED:-} ]] || ask "$BUILD_AGENT" "$(memory_prompt)"
   # a run of factory next or queue, repeated, would take up the next task instead
   if [[ $VERDICT != APPROVE ]]; then
     hand_over "$repo" "$summary; factory run [flags] $repo $TASK_ID takes the task up again"

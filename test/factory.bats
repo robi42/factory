@@ -2571,7 +2571,7 @@ IN
   run -1 grep -q 'review round 5' "$TMP/out"
 }
 
-@test "build_phase: a builder's turn that changes nothing the failed guardrails check ends the rounds; one that commits goes on" {
+@test "build_phase: a builder's turn that changes nothing the failed guardrails check gets one word to ask the human, then ends the rounds; one that commits goes on" {
   make_repo
   fake_task
   WT=$REPO GATE=true BASE=main BRANCH=work MEMORY=""
@@ -2599,8 +2599,28 @@ IN
   [ "$STALLED" = "the guardrails failed (clean commits) and the builder's turn after that changed nothing they check" ]
   [ "$(grep -c '^gated$' "$TMP/out")" -eq 1 ]
   [ "$(grep -c "asked builder: Factory's guardrails rejected" "$TMP/out")" -eq 1 ]
-  # the same turn with a commit gets the next round
+  [ "$(grep -c "asked builder: Nothing the guardrails check has changed" "$TMP/out")" -eq 1 ]
+  # nobody is there to ask when the run approves by itself
   git -C "$REPO" checkout -q -- run.sh
+  FACTORY_APPROVAL=auto
+  build_phase "$TMP" >"$TMP/out" 2>&1
+  [ -n "$STALLED" ]
+  run -1 grep -q "asked builder: Nothing the guardrails check has changed" "$TMP/out"
+  FACTORY_APPROVAL=ask
+  # the human, asked, unlocks the signer, and the commit goes in: the rounds go on
+  git -C "$REPO" checkout -q -- run.sh
+  ask() {
+    printf 'asked %s: %.40s\n' "$1" "$2"
+    case $2 in
+      "Task "*) printf 'echo more\n' >>"$WT/run.sh" ;;
+      "Nothing the guardrails check"*) git -C "$WT" commit -qam more ;;
+    esac
+  }
+  build_phase "$TMP" >"$TMP/out" 2>&1
+  [ "$ROUND" -eq 2 ]
+  [ "$VERDICT" = APPROVE ]
+  [ -z "$STALLED" ]
+  # a first turn that commits gets the next round without that word
   ask() {
     printf 'asked %s: %.40s\n' "$1" "$2"
     case $2 in
@@ -2612,6 +2632,7 @@ IN
   [ "$ROUND" -eq 2 ]
   [ "$VERDICT" = APPROVE ]
   [ -z "$STALLED" ]
+  run -1 grep -q "asked builder: Nothing the guardrails check has changed" "$TMP/out"
 }
 
 @test "build_phase: a first turn on the plan that changes nothing hands over before any round; a resumed one goes on to the gate" {
@@ -2669,7 +2690,7 @@ IN
   WT=$TMP BRANCH=work WS=w1 BUILD_AGENT=builder
   ROUND=1 VERDICT=""
   STALLED="the guardrails failed (clean commits) and the builder's turn after that changed nothing they check"
-  ask() { :; }
+  ask() { printf 'asked %s: %.30s\n' "$1" "$2"; }
   bd_note() { printf 'note on %s: %s\n' "$2" "$3"; }
   bd_push() { :; }
   run finish_task "$TMP"
@@ -2677,6 +2698,12 @@ IN
   [[ $output == *"note on toy-1: needs a human. branch work, worktree $TMP, herdr workspace w1, rounds used: 1, verdict: none; the guardrails failed (clean commits) and the builder's turn after that changed nothing they check"* ]]
   # the way on, as factory next or queue, run again, would take up the next task instead
   [[ $output == *"changed nothing they check; factory run [flags] $TMP toy-1 takes the task up again"* ]]
+  [[ $output != *"asked builder"* ]] # a turn for the memories could commit what was just said to be missing
+  # rounds used up are no stall: the builder is asked for its memories
+  STALLED=""
+  run finish_task "$TMP"
+  [ "$status" -eq 2 ]
+  [[ $output == *"asked builder: Anything a future agent"* ]]
 }
 
 @test "plan approval: a note gets a plan round of its own, its reviewers told of the note" {
@@ -3443,6 +3470,36 @@ JSON
   [ "$(cat "$TMP/keys")" = "agent send-keys t-build esc" ]
   [[ $output == *"t-build: dismissed an approval dialog no gate waits for"* ]]
   [[ $output != *"waiting for your input"* ]]
+}
+
+@test "await_answer and unblock: the wait for the turn's end starts a moment after the human's answer, as Herdr reads the agent as idle until it goes on" {
+  fake_task
+  PLAN_AGENT=planner
+  POLL_SECONDS=0
+  pause_for_pane_reply() { printf 'pause\n' >>"$TMP/order"; }
+  : >"$TMP/order"
+  herdr() { # a question Herdr takes for the end of the turn, on the screen for two looks
+    printf '%s\n' "$1 $2" >>"$TMP/order"
+    case "$1 $2" in
+      "agent read") (($(grep -c '^agent read$' "$TMP/order") > 2)) || printf 'Enter to select · ↑/↓ to navigate\n' ;;
+      *) printf '{"result":{"agent":{"agent_status":"done"}}}' ;;
+    esac
+  }
+  run await_answer planner
+  [ "$status" -eq 0 ]
+  [ "$(paste -sd, "$TMP/order")" = "agent read,agent read,agent read,pause,agent wait,agent read" ]
+  : >"$TMP/order"
+  herdr() { # a question Herdr reads as blocked
+    printf '%s\n' "$1 $2" >>"$TMP/order"
+    case "$1 $2" in
+      "agent read") printf 'Enter to select · ↑/↓ to navigate\n' ;;
+      "agent get") printf '{"result":{"agent":{"agent_status":"blocked"}}}' ;;
+      *) printf '{"result":{"agent":{"agent_status":"done"}}}' ;;
+    esac
+  }
+  run unblock planner
+  [ "$status" -eq 0 ]
+  [ "$(paste -sd, "$TMP/order")" = "agent read,agent get,agent wait,pause,agent wait" ]
 }
 
 @test "dismiss_dialog: waits for the session to record its Esc, so that the next ask finds no question open" {

@@ -40,6 +40,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   description has more than 65,536 characters, the whole plan went into it, and the run
   failed with the branch pushed and no pull request. Of such a plan the first lines go in
   now, as many as fit, and the heading says where all of it is.
+- An answer to an agent's question could be taken for the end of its turn: Herdr reads the
+  agent as idle for a moment after it. One task was handed over for a missing commit that the
+  builder made four seconds later. Factory now gives the agent that moment.
+- A builder whose commit a locked signer refused told you so in words and ended its turn, and
+  the task was handed over; the commit then often went in after all, in the turn for the
+  memories. Factory now has the builder ask you in a dialog first, and wait for your answer.
 - The README added grep.app to Claude Code for one repo only, the one you were in when you
   ran its line, so the planner and the builder went without it in every other. The line now
   adds it for all of them: `claude mcp add --scope user --transport http grep_app

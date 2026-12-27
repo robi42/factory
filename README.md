@@ -66,8 +66,9 @@ nearly all of them cached.
    nothing, as when the builder lacks code the plan builds on, hands the task over.
 5. **Gate and guardrails.** Factory runs the gate itself and checks the branch; a failure
    goes back to the builder. If the builder's turn then changes nothing the failed
-   guardrails check, as when a locked signer refuses its commit, Factory hands the task
-   over at once and names the checks.
+   guardrails check, as when a locked signer refuses its commit, Factory has it ask you
+   what only you can settle, and if that changes nothing either, hands the task over and
+   names the checks.
 6. **Code review.** Codex and the planner each review the diff. Anything but two approvals
    sends it back to step 4, up to `FACTORY_ROUNDS` times.
 7. **Your approval.** Look at the branch; approve, send a note back, which starts the
@@ -96,8 +97,9 @@ nearly all of them cached.
 1. Install the requirements above with their own installers, run `herdr` once so its
    server is up, and log in to `claude`, `codex` and, for pull requests, `gh`. If your
    commits are signed through an agent that can stop to ask you, as 1Password's does, the
-   builder's commits wait for you there; left unanswered, the commit fails, and once the
-   builder's retry has failed too, the task is handed over to you.
+   builder's commits wait for you there; left unanswered, the commit fails, and the
+   builder asks you to unlock the signer. The tasks' commits may not need your signature
+   at all (see [Optional extras](#optional-extras)).
 2. Clone and install the tools Factory manages:
    ```sh
    git clone https://github.com/robi42/factory.git ~/Projects/factory
@@ -637,6 +639,17 @@ The builder side gets the same through `claude plugin install github@claude-plug
 which reads its token from `GITHUB_PERSONAL_ACCESS_TOKEN`. Make that one read-only as
 well: the planner and the builder both load the plugin, and Factory's deny rule refuses
 them `gh`, not MCP tools.
+
+**Unsigned commits on the tasks' branches.** GitHub makes a commit of its own of a squash
+merge and signs it, so where you merge that way your signatures on a task's commits go
+nowhere, while a locked signer holds each of them up. Unless a rule on the repo asks for
+them, turn them off in Factory's worktrees alone:
+
+```sh
+mkdir -p ~/.config/git
+git config --global 'includeIf.gitdir:.git/worktrees/factory-*.path' '~/.config/git/factory-unsigned'
+git config --file ~/.config/git/factory-unsigned commit.gpgSign false
+```
 
 **Desktop notifications.** Factory's toasts (plan or build ready, questions, blocked,
 needs you, done) are Herdr notifications, so where they appear is Herdr's `[ui.toast]
