@@ -61,7 +61,7 @@ nearly all of them cached.
    planner revises and both check the revision, up to `FACTORY_PLAN_ROUNDS` rounds; an
    objection in the last round still gets its revision.
 3. **Your approval.** You see the plan and the last review's verdicts; approve, send a
-   note back for one more review round, or abort.
+   note back, which starts the rounds over, ask for another review round, or abort.
 4. **Build.** The builder implements the plan and commits. A first turn that changes
    nothing, as when the builder lacks code the plan builds on, hands the task over.
 5. **Gate and guardrails.** Factory runs the gate itself and checks the branch; a failure
@@ -207,11 +207,11 @@ second one pays for the overlap.
 
 Each approval asks you in a question dialog in the agent's pane, the planner's for the
 plan and the builder's for the build: pick Approve or Abort (for the plan also Approve,
-allow protected paths, which lists the ones the plan names), or type a note to have it
-revised. The note arrives as you typed it, with no shell in between, and ctrl+g opens your
-editor for a longer one. Keys typed in that pane go to the dialog: Enter picks the
-highlighted option, Approve until you move; press Esc on the dialog first to type there or
-to talk to the agent.
+allow protected paths, which lists the ones the plan names, and Another review round), or
+type a note to have it revised. The note arrives as you typed it, with no shell in
+between, and ctrl+g opens your editor for a longer one. Keys typed in that pane go to the
+dialog: Enter picks the highlighted option, Approve until you move; press Esc on the
+dialog first to type there or to talk to the agent.
 
 The approval also takes your answer, whichever comes first, and closes the dialog when it
 does: in Factory's terminal, at its prompt; from any terminal, as
@@ -239,21 +239,22 @@ you dismiss the dialog, Factory has the planner plan with stated assumptions, wh
 see at approval; its Chat about this option does not wait for a chat either, so discuss
 the plan at approval or revise it with a note.
 
-**Plan approval.** Factory prints the plan, the last plan review's verdicts (marked when
-the plan changed since) and where its notes are, and waits. Answer in the planner's
-dialog, or in Factory's terminal with a letter and Enter: `a` approve, `p` approve and
-allow the protected paths the plan names (`fy approve --allow-protected`), `r` revise with
-a note, `b` abort; any other answer asks again. A note goes to the planner and then
-through a plan review round of its own, past `FACTORY_PLAN_ROUNDS` if need be: both
-reviewers check the revision against your note, and the planner revises once more if
-either objects. The plan comes back with a short note on what changed and why and that
-round's verdicts, and you are asked again. For a change no reviewer needs to see, edit
-`plan.md`, or talk to the planner in its pane after Esc on its dialog, first; the builder
-reads the file. The plan ends saying whether the build must change protected paths,
-`Protected paths: none` or which, so you know whether to allow them; Factory warns when it
-does not, and shows beside `p` the paths it reads there. With them allowed, the build may
-change those, a directory with the files under it, and no others; the pull request lists
-them.
+**Plan approval.** Factory prints the plan, how the last review round of it went, whether
+the plan changed since, and where the round's notes are, and waits; the planner's dialog
+says how that round went as well. Answer there, or in Factory's terminal with a letter and
+Enter: `a` approve, `p` approve and allow the protected paths the plan names (`fy approve
+--allow-protected`), `r` revise with a note, `v` another review round, `b` abort; any
+other answer asks again. A note goes to the planner and starts the rounds over: up to
+`FACTORY_PLAN_ROUNDS` more, both reviewers checking the plan against your notes and answers
+too, until both approve. Another review round does the same with the plan as it is, as for a
+last revision nobody has reviewed, or one of yours. The plan comes back with a short note on
+what changed and why, and you are asked again; to have it back sooner, stop the run with
+Ctrl-C and rerun it. For a change no reviewer needs to see, edit `plan.md`, or talk to the
+planner in its pane after Esc on its dialog, first; the builder reads the file. The plan
+ends saying whether the build must change protected paths, `Protected paths: none` or
+which, so you know whether to allow them; Factory warns when it does not, and shows beside
+`p` the paths it reads there. With them allowed, the build may change those, a directory
+with the files under it, and no others; the pull request lists them.
 
 **Build approval.** Once the gate, guardrails and both reviewers are happy, Factory prints
 the branch's commits and diff stat and waits the same way: the builder's dialog, or `a`
@@ -534,7 +535,7 @@ holds only the credentials a run needs, as `extras/factory-user/` sets up.
 | `FACTORY_PLAN_EFFORT` | `max` (`low`, `medium`, `high`, `xhigh`, `max`) |
 | `FACTORY_BUILD_EFFORT` | `xhigh` (the same levels) |
 | `FACTORY_REVIEW_EFFORT` | `xhigh` (the same levels, and `ultra`) |
-| `FACTORY_PLAN_ROUNDS` | `3` plan review rounds (always at least one); a note of yours gets one more |
+| `FACTORY_PLAN_ROUNDS` | `5` plan review rounds (always at least one); a note of yours starts them over |
 | `FACTORY_ROUNDS` | `3` build / review rounds; a note of yours starts them over |
 | `FACTORY_CLAUDE_PERMISSIONS` | `auto` (any Claude Code permission mode) |
 | `FACTORY_GATE` | discovered: `.factory/gate`, then the repo's convention |

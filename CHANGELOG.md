@@ -11,9 +11,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   event in `events.jsonl`. The three move on several times within one version of Factory,
   and what had changed between two runs could not be read from the events: only the
   agents' own transcripts named those versions, for as long as they last.
+- The plan's approval takes another answer: Another review round in the dialog, `v` in
+  Factory's terminal. The last revision of a plan whose rounds were used up went to you
+  unreviewed, and only a note could have it reviewed. The dialog now says how the last round
+  went and whether the plan changed since; only Factory's terminal did.
 
 ### Changed
 
+- A plan gets up to five review rounds, not three, and a note of yours starts them over, as
+  one on the build does, until both reviewers approve; it bought one round, whose own
+  objections took another note. The reviewers now read your answers to the planner's
+  questions as well, not only the note. `FACTORY_PLAN_ROUNDS` still overrides it.
 - The builder defaults to Opus 5.6 (`claude-opus-5-6`), released on 21 December, instead of
   Opus 5.5, at the same price per token. It needs Claude Code 2.1.354 or later, and on an
   Enterprise plan an admin has to allow it first: until then Claude Code starts the builder
@@ -47,6 +55,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - An answer to an agent's question could be taken for the end of its turn: Herdr reads the
   agent as idle for a moment after it. One task was handed over for a missing commit that the
   builder made four seconds later. Factory now gives the agent that moment.
+- A rerun after a Ctrl-C while the planner revised a plan for your note put the plan up for
+  approval before the revision was in. It now waits for that turn.
 - A builder whose commit a locked signer refused told you so in words and ended its turn, and
   the task was handed over; the commit then often went in after all, in the turn for the
   memories. Factory now has the builder ask you in a dialog first, and wait for your answer.

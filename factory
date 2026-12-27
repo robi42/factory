@@ -22,7 +22,7 @@ ENV_KNOBS=$(compgen -A variable FACTORY_)
 : "${FACTORY_PLAN_EFFORT:=max}"
 : "${FACTORY_BUILD_EFFORT:=xhigh}"
 : "${FACTORY_REVIEW_EFFORT:=xhigh}"
-: "${FACTORY_PLAN_ROUNDS:=3}"
+: "${FACTORY_PLAN_ROUNDS:=5}"
 : "${FACTORY_ROUNDS:=3}"
 : "${FACTORY_CLAUDE_PERMISSIONS:=auto}"
 : "${FACTORY_REQUIRE_TESTS:=1}"
@@ -96,7 +96,7 @@ usage() {
   row "FACTORY_PLAN_EFFORT=$FACTORY_PLAN_EFFORT" 'planner effort: low, medium, high, xhigh, max'
   row "FACTORY_BUILD_EFFORT=$FACTORY_BUILD_EFFORT" 'builder effort: low, medium, high, xhigh, max'
   row "FACTORY_REVIEW_EFFORT=$FACTORY_REVIEW_EFFORT" 'reviewer effort: the same, and ultra'
-  row "FACTORY_PLAN_ROUNDS=$FACTORY_PLAN_ROUNDS" 'plan review rounds before the build; a note of yours gets one more'
+  row "FACTORY_PLAN_ROUNDS=$FACTORY_PLAN_ROUNDS" 'plan review rounds before the build; a note of yours starts them over'
   row "FACTORY_ROUNDS=$FACTORY_ROUNDS" 'build / review rounds before giving up; a note of yours starts them over'
   row "FACTORY_CLAUDE_PERMISSIONS=$FACTORY_CLAUDE_PERMISSIONS" 'Claude Code permission mode'
   row 'FACTORY_GATE=<command>' 'else .factory/gate, else the repo'"'"'s own convention'
@@ -2100,42 +2100,44 @@ Once the file is written, reply with its content as Markdown, not in a code bloc
 P
 }
 
-# plan_review_prompt round [human's note]
+# plan_review_prompt round
 plan_review_prompt() {
   cat <<P
 Task $TASK_ID: $TASK_TITLE
 
 $TASK_DESC
 
-A planner wrote $RUN_DIR/plan.md. Check it against the task and the repo: does it cover the whole task, nothing more, is the design sound (clear responsibilities, no needless coupling or abstraction, fits how the codebase is built), and can it be verified with the gate ($GATE)? Note real gaps only.$(plan_recheck "$1" "$RUN_DIR/plan-review-$(($1 - 1)).md" "${2:-}")
+A planner wrote $RUN_DIR/plan.md. Check it against the task and the repo: does it cover the whole task, nothing more, is the design sound (clear responsibilities, no needless coupling or abstraction, fits how the codebase is built), and can it be verified with the gate ($GATE)? Note real gaps only.$(plan_recheck "$1" "$RUN_DIR/plan-review-$(($1 - 1)).md")
 Change no file in the worktree outside $RUN_DIR/, an ignored one included; Factory checks.
 Write your notes to $RUN_DIR/plan-review-$1.md and end that file with two lines: PLAN REVIEW round $1, then VERDICT: APPROVE or VERDICT: REVISE
 Once the file is written, reply with its content as Markdown, not in a code block.
 P
 }
 
-# builder_plan_review_prompt round [human's note]
+# builder_plan_review_prompt round
 builder_plan_review_prompt() {
   cat <<P
 Task $TASK_ID: $TASK_TITLE
 
 $TASK_DESC
 
-You will implement $RUN_DIR/plan.md next. Read it against this repo first: is it concrete enough to build, is its design the simplest that fits this codebase, does it miss anything the task needs, or add anything it does not? Note real gaps only.$(plan_recheck "$1" "$RUN_DIR/plan-review-$(($1 - 1))-build.md" "${2:-}")
+You will implement $RUN_DIR/plan.md next. Read it against this repo first: is it concrete enough to build, is its design the simplest that fits this codebase, does it miss anything the task needs, or add anything it does not? Note real gaps only.$(plan_recheck "$1" "$RUN_DIR/plan-review-$(($1 - 1))-build.md")
 Change no file in the worktree outside $RUN_DIR/, an ignored one included; Factory checks.
 Write your notes to $RUN_DIR/plan-review-$1-build.md and end that file with two lines: PLAN REVIEW round $1, then VERDICT: APPROVE or VERDICT: REVISE
 Once the file is written, reply with its content as Markdown, not in a code block.
 P
 }
 
-# plan_recheck round notes [human's note]: from the second round on, a reviewer checks what
-# changed since its notes; after a note from the human, against that note too
+# plan_recheck round notes: from the second round on, a reviewer checks what changed since its
+# notes; and it takes what the human answered the planner, and their notes on the plan, for part
+# of the task
 plan_recheck() {
   if (($1 > 1)); then
     printf '\nYour notes from the previous review round are in %s. Check what changed since against them and for anything it broke; ask for another revision only for a real problem, not for polish.' "$2"
   fi
-  if [[ -n ${3:-} ]]; then
-    printf '\nThe human sent this note on the plan: %s\n%s says what the planner changed for it, or why not. Check the plan against the note as well.' "$3" "$RUN_DIR/plan-changes.md"
+  if [[ -s $TASK_STATE/decisions.md ]]; then
+    printf '\nThe human'"'"'s answers and notes on this task are in %s: check the plan against them as well; where they depart from the task'"'"'s text, they hold.' "$RUN_DIR/decisions.md"
+    [[ ! -s $WT/$RUN_DIR/plan-changes.md ]] || printf ' What the planner changed for the last note, or why not, is in %s.' "$RUN_DIR/plan-changes.md"
   fi
   return 0
 }
@@ -2172,10 +2174,15 @@ Commit. Reply with just DONE.
 P
 }
 
-# plan_fix_prompt round [human's note]: after a note, its summary covers this revision too
+# plan_fix_prompt round: once the human has seen the plan, the planner sums up this revision for
+# them too, and where it departs from a note of theirs
 plan_fix_prompt() {
+  local sum_up=""
+  if plan_seen; then
+    sum_up=$(printf '\nAdd to %s what you changed now and why, and where the plan no longer follows a note of the human.' "$RUN_DIR/plan-changes.md")
+  fi
   cat <<P
-Reviewers left notes on your plan in $RUN_DIR/plan-review-$1.md and $RUN_DIR/plan-review-$1-build.md. Update $RUN_DIR/plan.md where they are right; ignore what is not.$([[ -z ${2:-} ]] || printf '\nAdd to %s what you changed now and why, and where the plan no longer follows the note.' "$RUN_DIR/plan-changes.md")
+Reviewers left notes on your plan in $RUN_DIR/plan-review-$1.md and $RUN_DIR/plan-review-$1-build.md. Update $RUN_DIR/plan.md where they are right; ignore what is not.$sum_up
 Then reply with the plan's content.
 P
 }
@@ -2230,25 +2237,27 @@ Commit; do not push. Reply with the content of copilot-$1-response.md if you wro
 P
 }
 
-# gate_dialog_prompt role [paths]: the approval dialog the agent is to show. Its header tells the
+# gate_dialog_prompt role [paths [verdicts]]: the approval dialog the agent is to show. Its header tells the
 # hook Factory's dialog from the agent's own questions, and its labels are the hook's choices;
-# the plan's waiver names in its description the paths it allows, the ones the plan names.
+# the plan's waiver names in its description the paths it allows, the ones the plan names, and
+# its question begins with how the last review of the plan went (plan_verdicts).
 gate_dialog_prompt() {
   local options='"Approve" and "Abort"'
-  [[ $1 == build ]] || options="\"Approve\", \"Approve, allow protected paths\" (described as \"Allows the protected paths the plan names: ${2:-none}\") and \"Abort\""
-  printf 'Ask the human with your AskUserQuestion tool: one question, header "fy %s", text "Approve the %s for %s, or type a note to have it revised?", options %s, in that order. Factory takes the answer from the dialog itself, so do not act on it or run anything; once it is answered or dismissed, reply with just DONE.' "$1" "$1" "$TASK_ID" "$options"
+  [[ $1 == build ]] || options="\"Approve\", \"Approve, allow protected paths\" (described as \"Allows the protected paths the plan names: ${2:-none}\"), \"Another review round\" (described as \"Both reviewers check the plan as it is now, until both approve\") and \"Abort\""
+  printf 'Ask the human with your AskUserQuestion tool: one question, header "fy %s", text "%sApprove the %s for %s, or type a note to have it revised?", options %s, in that order. Factory takes the answer from the dialog itself, so do not act on it or run anything; once it is answered or dismissed, reply with just DONE.' "$1" "${3:+$3. }" "$1" "$TASK_ID" "$options"
 }
 
 # ----------------------------------------------------------- human gates ----
 # human_gate plan|build agent dir: show the plan in the run dir, or the branch's commits and
 # diff stat, and wait for the human: an answer in this terminal, or the files `factory
 # approve`, `factory reject` and `factory abort` write into Factory's state for the task, out
-# of the run dir, which the agents write. A plan note goes to the planner and through a plan
-# review round of its own, then the plan is shown again; a build note is left in HUMAN_NOTE and
-# 4 is returned for another round. 3 aborts. While the gate listens, waiting in the task's
-# state names it and this run for those commands; it says typing while this terminal takes a
-# note, and note while a plan note's round runs. The agent also asks the human in a question
-# dialog in its pane, whose hook answers the gate as the commands do (show_dialog).
+# of the run dir, which the agents write. A plan note goes to the planner, then the plan goes
+# through review rounds of its own (review_again) and is shown again; the human may also ask
+# for those rounds alone. A build note is left in HUMAN_NOTE and 4 is returned for another
+# round. 3 aborts. While the gate listens, waiting in the task's state names it and this run
+# for those commands; it says typing while this terminal takes a note, and note while the plan
+# is reviewed again. The agent also asks the human in a question dialog in its pane, whose hook
+# answers the gate as the commands do (show_dialog).
 human_gate() {
   local rc=0
   [[ $FACTORY_APPROVAL == ask ]] || return 0
@@ -2280,7 +2289,7 @@ await_human() {
       fi
       case $rc in
         "$NO_ANSWER") ;;
-        "$NOTE_TAKEN") continue 2 ;; # the revised plan, shown again
+        "$SHOW_AGAIN") continue 2 ;;
         "$NO_TERMINAL")
           stdin_open=0
           no_terminal_hint "$role" "$dir"
@@ -2292,9 +2301,9 @@ await_human() {
 }
 
 # the statuses of file_answer and terminal_answer besides human_gate's own (0 approved, 3
-# aborted, 4 a build note): no answer yet, a plan note taken (the plan revised and reviewed
-# again), and this terminal closed
-NO_ANSWER=10 NOTE_TAKEN=11 NO_TERMINAL=12
+# aborted, 4 a build note): no answer yet, the plan reviewed again after a note or as asked, to
+# be shown again, and this terminal closed
+NO_ANSWER=10 SHOW_AGAIN=11 NO_TERMINAL=12
 
 # file_answer plan|build agent dir: the answer a pane's dialog or fy approve, reject or abort
 # left in Factory's state for the task, if any
@@ -2316,7 +2325,13 @@ file_answer() {
     record_answer "$dir" "note on the $role: $note"
     pause_for_pane_reply
     take_note "$role" "$agent" "$note" || return $?
-    return "$NOTE_TAKEN"
+    return "$SHOW_AGAIN"
+  fi
+  if [[ -e $st/again ]]; then # the plan's alone (answer_gate)
+    printf '\n' >&2
+    log "another review round asked for in the planner's dialog"
+    take_again "$agent" "$dir"
+    return "$SHOW_AGAIN"
   fi
   if [[ -e $st/approved ]]; then
     rm -f "$st/approved" "$st/waiting"
@@ -2351,9 +2366,15 @@ terminal_answer() {
         return 0
       fi
       ;;
+    v | V)
+      if [[ $role == plan ]]; then
+        ! answered_in_pane || return "$NO_ANSWER"
+        take_again "$agent" "$dir"
+        return "$SHOW_AGAIN"
+      fi
+      ;;
     r | R)
-      # an answer a pane sent while this terminal waited for its key came first
-      [[ ! -e $TASK_STATE/approved && ! -e $TASK_STATE/aborted && ! -s $TASK_STATE/reject.md ]] || return "$NO_ANSWER"
+      ! answered_in_pane || return "$NO_ANSWER"
       printf 'typing %s\n' "$$" >"$TASK_STATE/waiting" # the answer comes from this terminal now
       printf '%s note for the %s: ' "$TAG" "$(role_of "$role")" >&2
       if ! read -r note; then
@@ -2364,7 +2385,7 @@ terminal_answer() {
         close_gate "$role" "$agent" "$dir"
         record_answer "$dir" "note on the $role: $note"
         take_note "$role" "$agent" "$note" || return $?
-        return "$NOTE_TAKEN"
+        return "$SHOW_AGAIN"
       fi
       printf '%s %s\n' "$role" "$$" >"$TASK_STATE/waiting" # no note after all: the gate listens again
       ;;
@@ -2377,10 +2398,15 @@ terminal_answer() {
   return "$NO_ANSWER"
 }
 
+# answered_in_pane: an answer a pane sent while this terminal waited for its key came first
+answered_in_pane() {
+  [[ -e $TASK_STATE/approved || -e $TASK_STATE/aborted || -e $TASK_STATE/again || -s $TASK_STATE/reject.md ]]
+}
+
 # approval_keys plan|build -> the keys the gate takes, as a terminal shows them
 approval_keys() {
   if [[ $1 == plan ]]; then
-    printf '%s, %s, %s or %s' "$(key a)" "$(key p)" "$(key r)" "$(key b)"
+    printf '%s, %s, %s, %s or %s' "$(key a)" "$(key p)" "$(key r)" "$(key v)" "$(key b)"
   else
     printf '%s, %s or %s' "$(key a)" "$(key r)" "$(key b)"
   fi
@@ -2403,14 +2429,15 @@ drop_dead_dialog() {
 # neither does its waiver. ASKED_AT is when it opened, for the answer's event.
 open_gate() {
   mkdir -p "${TASK_STATE:?}"
-  rm -f "$TASK_STATE/approved" "$TASK_STATE/reject.md" "$TASK_STATE/aborted"
+  rm -f "$TASK_STATE/approved" "$TASK_STATE/reject.md" "$TASK_STATE/again" "$TASK_STATE/aborted"
   [[ $1 == build ]] || rm -f "$TASK_STATE/allow-protected"
   printf '%s %s\n' "$1" "$$" >"$TASK_STATE/waiting"
   ASKED_AT=$(time_mark)
 }
 
-# close_gate role agent dir: a note was taken. A build note ends the gate; while a plan note's
-# round runs, the commands say so instead of taking answers about a plan still changing.
+# close_gate role agent dir: a note was taken, or another review round of the plan asked for. A
+# build note ends the gate; while the plan is reviewed again, the commands say so instead of
+# taking answers about a plan still changing.
 close_gate() {
   if [[ $1 == plan ]]; then
     printf 'note %s\n' "$$" >"$TASK_STATE/waiting"
@@ -2423,7 +2450,7 @@ close_gate() {
 # show_dialog role agent dir: the approval also as a question dialog in the agent's pane, whose
 # hook answers the gate (cmd_dialog_hook). Agents started without the hook show none.
 show_dialog() {
-  local out
+  local out named="" said=""
   [[ -e $3/hooks-$1.json ]] || return 0
   if gate_dialog_shown "$2" "$1"; then # still open from before, as after a resume: it answers this gate
     log "$2 shows the $1's approval dialog already"
@@ -2433,7 +2460,11 @@ show_dialog() {
     warn "$2 asks you something already; answer it, then the approval in Factory's terminal or with fy"
     return 0
   fi
-  out=$(herdr agent prompt "$2" "$(gate_dialog_prompt "$1" "$(protected_named "$3/plan.md" | listed)")" 2>&1) \
+  if [[ $1 == plan ]]; then
+    named=$(protected_named "$3/plan.md" | listed)
+    said=$(plan_verdicts "$3")
+  fi
+  out=$(herdr agent prompt "$2" "$(gate_dialog_prompt "$1" "$named" "${said:+Plan $said}")" 2>&1) \
     || warn "$2: no approval dialog: $(herr_msg "$out")"
 }
 
@@ -2469,8 +2500,8 @@ record_answer() {
 }
 
 # answer_event text: an answer as record_answer words it, recorded (answer): at which gate,
-# approve, waive (approved, protected paths allowed), note or abort, the note, and how long
-# the gate had waited since it opened
+# approve, waive (approved, protected paths allowed), note, again (another review round of the
+# plan) or abort, the note, and how long the gate had waited since it opened
 answer_event() {
   local gate=${1%% *} kind note=""
   case $1 in
@@ -2482,6 +2513,7 @@ answer_event() {
       note=${1#*: }
       ;;
     *"protected paths allowed") kind=waive ;;
+    *"another review round") kind=again ;;
     *approved) kind=approve ;;
     *aborted) kind=abort ;;
     *) kind=other ;;
@@ -2517,10 +2549,10 @@ pause_for_pane_reply() { sleep 5; }
 role_of() { case $1 in plan) printf planner ;; *) printf builder ;; esac }
 
 # key letter: an approval key, coloured by what it does for a human at a terminal: approving
-# green, revising yellow, aborting red
+# green, revising and reviewing again yellow, aborting red
 key() {
   local c=32
-  case $1 in r) c=33 ;; b) c=31 ;; esac
+  case $1 in r | v) c=33 ;; b) c=31 ;; esac
   if [[ -t 2 ]]; then
     printf '\033[1;%sm%s\033[0m' "$c" "$1"
   else
@@ -2528,20 +2560,28 @@ key() {
   fi
 }
 
-# take_note role agent note: a plan note goes to the planner and then through a plan round of
-# its own, past FACTORY_PLAN_ROUNDS if need be; a build note ends the gate with 4 so the
-# caller runs another round
+# take_note role agent note: a plan note goes to the planner, and what they make of it through
+# review rounds of its own (review_again); a build note ends the gate with 4 so the caller runs
+# another round
 take_note() {
   case $1 in
     plan)
       planner_turn "$2" "$(plan_note_prompt "$3")"
-      plan_round "$(($(plan_rounds "$WT/$RUN_DIR") + 1))" "$3"
+      review_again
       ;;
     build)
       HUMAN_NOTE=$3
       return 4
       ;;
   esac
+}
+
+# take_again agent dir: another review round of the plan as it is now, asked for in the
+# planner's dialog or in this terminal, as for a last revision nobody reviewed
+take_again() {
+  close_gate plan "$1" "$2"
+  record_answer "$2" "plan sent back for another review round"
+  review_again
 }
 
 # show_md file: Markdown for the human, rendered by glow when it is installed. glow reads
@@ -2557,6 +2597,20 @@ plan_rounds() {
   local n=0
   while [[ -e $1/plan-review-$((n + 1)).md && -e $1/plan-review-$((n + 1))-build.md ]]; do n=$((n + 1)); done
   printf '%s' "$n"
+}
+
+# plan_verdicts dir -> how the last plan review round went, in words for the human who is asked
+# to approve: whether each reviewer approved, and whether the plan changed since, by the last
+# revision, a note or a hand edit; nothing before the first round
+plan_verdicts() {
+  local n reviewer builder said
+  n=$(plan_rounds "$1")
+  ((n)) || return 0
+  read -r reviewer builder <<<"$(verdicts "$1/plan-review-$n.md" "$1/plan-review-$n-build.md")"
+  said="review round $n: reviewer $reviewer, builder $builder"
+  said=${said//APPROVE/approved} said=${said//REVISE/objected} said=${said//NONE/gave no verdict}
+  [[ ! $1/plan.md -nt $1/plan-review-$n-build.md ]] || said+="; the plan changed since, not reviewed again"
+  printf '%s' "$said"
 }
 
 # protected_line plan-file -> what the plan's last line says after Protected paths:, markdown
@@ -2586,26 +2640,25 @@ protected_named() {
 
 # show_for_approval plan|build dir: the plan, or the branch's commits and diff stat, with the keys to answer
 show_for_approval() {
-  local n v color=never width=80 a p r b esc="" base
-  a=$(key a) p=$(key p) r=$(key r) b=$(key b)
+  local n said color=never width=80 a p r v b esc="" base
+  a=$(key a) p=$(key p) r=$(key r) v=$(key v) b=$(key b)
   [[ ! -e $2/hooks-$1.json ]] || esc=", after Esc on its dialog," # keys typed into the dialog answer it
   printf '\n%s ' "$TAG" >&2
   if [[ $1 == plan ]]; then
     printf 'plan for %s (%s):\n\n' "$TASK_ID" "$2/plan.md" >&2
     show_md "$2/plan.md"
-    if [[ -s $2/plan-changes.md ]]; then # written by the planner after a note; shown once
-      printf '\n%s what the planner changed after your note (%s):\n\n' "$TAG" "$2/plan-changes.md" >&2
+    if [[ -s $2/plan-changes.md ]]; then # written by the planner once you had seen the plan; shown once
+      printf '\n%s what the planner changed since you saw the plan (%s):\n\n' "$TAG" "$2/plan-changes.md" >&2
       show_md "$2/plan-changes.md"
       rm -f "$2/plan-changes.md"
     fi
-    n=$(plan_rounds "$2")
-    if ((n)); then
-      v=$(verdicts "$2/plan-review-$n.md" "$2/plan-review-$n-build.md")
-      [[ $2/plan.md -nt $2/plan-review-$n-build.md ]] && v+=" (plan changed since)" # the last revision, a note or a hand edit
-      printf '\n%s plan review round %s: %s, notes in %s and %s\n' "$TAG" "$n" "$v" "$2/plan-review-$n.md" "$2/plan-review-$n-build.md" >&2
+    said=$(plan_verdicts "$2")
+    if [[ -n $said ]]; then
+      n=$(plan_rounds "$2")
+      printf '\n%s plan %s. Notes in %s and %s\n' "$TAG" "$said" "$2/plan-review-$n.md" "$2/plan-review-$n-build.md" >&2
     fi
     says_protected "$2/plan.md" || warn "the plan does not end with its Protected paths line: ask the planner whether the build must change protected paths"
-    printf '\n%s [%s]pprove (edit the file or talk to the planner%s first if you like), a[%s]prove and allow the protected paths it names (%s), [%s]evise with a note, a[%s]ort? (%s/%s/%s/%s) ' "$TAG" "$a" "$esc" "$p" "$(protected_named "$2/plan.md" | listed)" "$r" "$b" "$a" "$p" "$r" "$b" >&2
+    printf '\n%s [%s]pprove (edit the file or talk to the planner%s first if you like), a[%s]prove and allow the protected paths it names (%s), [%s]evise with a note, another re[%s]iew round, a[%s]ort? (%s/%s/%s/%s/%s) ' "$TAG" "$a" "$esc" "$p" "$(protected_named "$2/plan.md" | listed)" "$r" "$v" "$b" "$a" "$p" "$r" "$v" "$b" >&2
   else
     base=$(measured_base) || exit 1
     printf 'build for %s on %s, reviews in %s:\n\n' "$TASK_ID" "$BRANCH" "$2" >&2
@@ -3164,30 +3217,55 @@ write_plan() {
   [[ -s $file ]] || die "$1 never wrote $RUN_DIR/plan.md; look at its pane, then rerun to take the task up again"
 }
 
-# plan_round round [human's note]: Codex and the builder review the plan, and the planner
-# revises it once when either objects. Sets PLAN_VERDICT.
+# plan_round round: Codex and the builder review the plan, and the planner revises it once when
+# either objects. Sets PLAN_VERDICT.
 plan_round() {
   local round=$1
   rm -f "$WT/$RUN_DIR/plan-review-$round.md" "$WT/$RUN_DIR/plan-review-$round-build.md" # a cut-off round's would pass for this one's
   log "plan review round $round: $REVIEW_AGENT and $BUILD_AGENT"
-  review_turn "$REVIEW_AGENT" "$(plan_review_prompt "$round" "${2:-}")" "$WT/$RUN_DIR/plan-review-$round.md"
-  review_turn "$BUILD_AGENT" "$(builder_plan_review_prompt "$round" "${2:-}")" "$WT/$RUN_DIR/plan-review-$round-build.md"
+  review_turn "$REVIEW_AGENT" "$(plan_review_prompt "$round")" "$WT/$RUN_DIR/plan-review-$round.md"
+  review_turn "$BUILD_AGENT" "$(builder_plan_review_prompt "$round")" "$WT/$RUN_DIR/plan-review-$round-build.md"
   PLAN_VERDICT=$(verdicts "$WT/$RUN_DIR/plan-review-$round.md" "$WT/$RUN_DIR/plan-review-$round-build.md")
   log "plan verdicts: $PLAN_VERDICT"
   metric plan_review round "$round" verdicts "$PLAN_VERDICT"
   [[ $PLAN_VERDICT == "APPROVE APPROVE" ]] && return 0
   log "plan revision"
-  planner_turn "$PLAN_AGENT" "$(plan_fix_prompt "$round" "${2:-}")"
+  planner_turn "$PLAN_AGENT" "$(plan_fix_prompt "$round")"
 }
 
+# review_plan first last: plan rounds from the first on until both reviewers approve, through the
+# last. An objection in the last still gets its revision, which goes on unreviewed. Before the
+# human has seen the plan, the written marker keeps the round a rerun goes on with; after that
+# a rerun brings the plan back to them as it is.
+review_plan() {
+  local round=$1
+  PLAN_VERDICT=""
+  while ((round <= $2)); do
+    plan_round "$round"
+    [[ $PLAN_VERDICT != "APPROVE APPROVE" ]] || return 0
+    round=$((round + 1))
+    plan_seen || mark written "$round" # revised
+  done
+  warn "plan rounds used up; the revision after round $((round - 1)) goes on unreviewed"
+}
+
+# review_again: a plan the human has seen goes through rounds of its own, up to
+# FACTORY_PLAN_ROUNDS more: one round after a note left them to ask for the next each time
+review_again() {
+  local n
+  n=$(plan_rounds "$WT/$RUN_DIR")
+  review_plan "$((n + 1))" "$((n + FACTORY_PLAN_ROUNDS))"
+}
+
+# plan_seen: the plan has been before the human, whose approval the run waits for
+plan_seen() { [[ $(recorded state) == reviewed ]]; }
+
 # plan_phase repo [round]: plan (with questions), then plan rounds until both reviewers approve
-# or FACTORY_PLAN_ROUNDS are used up, then human approval. An objection in the last round still
-# gets its revision, which goes on unreviewed. Given the round a written plan waits for (the
-# written marker), a rerun reviews that plan from there instead of planning again. The marker
-# is set here, not in plan_round: a note's round at the approval leaves the plan reviewed.
+# or FACTORY_PLAN_ROUNDS are used up (review_plan), then human approval. Given the round a
+# written plan waits for (the written marker), a rerun reviews that plan from there instead of
+# planning again.
 plan_phase() {
   local round=${2:-}
-  PLAN_VERDICT=""
   if [[ $round =~ ^[1-9][0-9]*$ && -s $WT/$RUN_DIR/plan.md ]]; then
     log "the plan is already written; not planning again"
     # a revision the stopped run asked for may still be under way
@@ -3201,13 +3279,7 @@ plan_phase() {
     write_plan "$PLAN_AGENT"
     mark written 1
   fi
-  while ((round <= FACTORY_PLAN_ROUNDS)); do
-    plan_round "$round"
-    [[ $PLAN_VERDICT == "APPROVE APPROVE" ]] && break
-    round=$((round + 1))
-    mark written "$round" # revised
-  done
-  [[ $PLAN_VERDICT == "APPROVE APPROVE" ]] || warn "plan rounds used up; the revision after round $((round - 1)) goes on unreviewed"
+  review_plan "$round" "$FACTORY_PLAN_ROUNDS"
   mark reviewed
   approve_plan "$1"
 }
@@ -3415,6 +3487,9 @@ run_task() {
       ;;
     reviewed)
       STEP=planning
+      # a revision the stopped run asked for may still be under way; its approval dialog, open
+      # still, is this gate's to answer
+      gate_dialog_shown "$PLAN_AGENT" plan || timed_turn turn_ends "$PLAN_AGENT"
       approve_plan "$repo"
       STEP=building
       build_phase "$repo"
@@ -3872,8 +3947,8 @@ gate_state() {
   task_state "$1" "$2"
 }
 
-# gate_waiting task-state-dir -> plan, build, typing (a note at Factory's terminal) or note (a
-# plan note's review round): what a live run waits for there, else 1
+# gate_waiting task-state-dir -> plan, build, typing (a note at Factory's terminal) or note (the
+# plan reviewed again, after a note or as asked): what a live run waits for there, else 1
 gate_waiting() {
   local role pid
   read -r role pid 2>/dev/null <"$1/waiting" || return 1
@@ -3886,15 +3961,15 @@ gate_waiting() {
 gate_open() {
   local role
   role=$(gate_waiting "$1") || role=""
-  [[ $role != note ]] || die "the plan of $2 is in the review round after your note; answer once it is back"
+  [[ $role != note ]] || die "the plan of $2 is being reviewed again; answer once it is back"
   [[ $role != typing ]] || die "Factory's terminal is taking a note on $2; finish it there (an empty one reopens the gate)"
   [[ $role == plan || $role == build ]] || die "nothing of $2 waits for approval"
   printf '%s' "$role"
 }
 
-# answer_gate task-state-dir bead-id approve|waive|reject|abort [note]: the human's answer to the
-# approval a live run waits for there (gate_open); waive approves the plan and allows the
-# protected paths it names
+# answer_gate task-state-dir bead-id approve|waive|again|reject|abort [note]: the human's answer
+# to the approval a live run waits for there (gate_open); waive approves the plan and allows
+# the protected paths it names, again has it reviewed once more
 answer_gate() {
   local state=$1 id=$2 role
   role=$(gate_open "$state" "$id") || return 1
@@ -3907,6 +3982,11 @@ answer_gate() {
     approve)
       : >"$state/approved"
       log "approved the $role of $id"
+      ;;
+    again)
+      [[ $role == plan ]] || die "another review round is for the plan; $id waits with its build"
+      : >"$state/again"
+      log "asked for another review round of the plan of $id"
       ;;
     reject)
       [[ $4 =~ [^[:space:]] ]] || die "empty note"
@@ -4019,6 +4099,7 @@ gate_dialog_answer() {
   case $a in
     Approve) answer_gate "$TASK_STATE" "$TASK_ID" approve ;;
     "Approve, allow protected paths") answer_gate "$TASK_STATE" "$TASK_ID" waive ;;
+    "Another review round") answer_gate "$TASK_STATE" "$TASK_ID" again ;;
     Abort) answer_gate "$TASK_STATE" "$TASK_ID" abort ;;
     *)
       while IFS= read -r label; do

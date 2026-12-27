@@ -115,8 +115,8 @@ fake_task() {
 # fake_state: TASK_STATE, Factory's state for the fake task, in the test's own dir
 fake_state() { TASK_STATE=$TMP/state; }
 
-# plan_ready: a plan waiting for the human, as plan_phase hands it to human_gate; a note's
-# plan round only says that it ran
+# plan_ready: a plan waiting for the human, as plan_phase hands it to human_gate; a plan round
+# only says that it ran
 plan_ready() {
   fake_task
   FACTORY_APPROVAL=ask
@@ -125,7 +125,10 @@ plan_ready() {
   printf 'the plan\n' >"$TMP/plan.md"
   hands_off() { "${@:4}"; } # the turn alone: its checks read a git repo, which this is not
   tree_state() { :; }       # its snapshot of the tree, which is no git repo here
-  plan_round() { printf 'plan round %s on the note: %s\n' "$1" "$2"; }
+  plan_round() {            # both reviewers approve
+    printf 'plan round %s\n' "$1"
+    PLAN_VERDICT="APPROVE APPROVE"
+  }
 }
 
 # gate_opens [kind]: wait until the gate in $TASK_STATE listens for the plan (or the build), as a
@@ -763,7 +766,7 @@ context_of() {
   run human_gate plan planner "$TMP" <<<$'r\nsplit the module\na'
   [ "$status" -eq 0 ]
   [[ $output != *"no terminal"* ]]
-  [[ $output == *"gate while typing: typing"*"asked planner: The human reviewed"*"split the module"*"gate in the round: note"*"plan round 1 on the note: split the module"* ]]
+  [[ $output == *"gate while typing: typing"*"asked planner: The human reviewed"*"split the module"*"gate in the round: note"*"plan round 1"* ]]
   # only the keys shown mean anything: y, n and an empty note ask again, without re-rendering;
   # after the empty note the gate listens to the panes again
   no_terminal_hint() { # the terminal is gone; a pane answers
@@ -772,7 +775,7 @@ context_of() {
   }
   run human_gate plan planner "$TMP" <<<$'y\nn\nr\n'
   [ "$status" -eq 0 ]
-  [[ $output == *"a, p, r or b?"*"a, p, r or b?"*"gate while typing: typing"*"a, p, r or b?"*"gate after the note: plan"*"approved in a pane or with factory approve"* ]]
+  [[ $output == *"a, p, r, v or b?"*"a, p, r, v or b?"*"gate while typing: typing"*"a, p, r, v or b?"*"gate after the note: plan"*"approved in a pane or with factory approve"* ]]
   [ "$(grep -c 'plan for toy-1' <<<"$output")" -eq 1 ]
   # a pane's answer that came in while the terminal waited for its key goes before that r
   read() { # every read in the script passes -r first
@@ -784,10 +787,61 @@ context_of() {
     builtin read -r "$@"
   }
   run human_gate plan planner "$TMP" <<<$'r\nsplit it\na'
-  unset -f read
   [ "$status" -eq 0 ]
   [[ $output == *"approved in a pane or with factory approve"* ]]
   [[ $output != *"note for the planner"* ]]
+  rm "$TMP/seeded" # and before that v
+  run human_gate plan planner "$TMP" <<<$'v\na'
+  unset -f read
+  [ "$status" -eq 0 ]
+  [[ $output == *"approved in a pane or with factory approve"* ]]
+  [[ $output != *"plan round"* ]]
+}
+
+@test "plan approval: another review round, asked for with v or in the dialog, has the plan reviewed as it is, without a turn of the planner, and shown again" {
+  plan_ready
+  POLL_SECONDS=0.1
+  local run="$TMP/$RUN_DIR"
+  mkdir -p "$run"
+  printf 'the plan\n' >"$run/plan.md"
+  touch "$run"/plan-review-{1,1-build,2,2-build}.md
+  ask() { printf 'asked %s: %s\n' "$1" "$2"; }
+  plan_round() {
+    printf 'plan round %s, gate %s\n' "$1" "$(gate_waiting "$TASK_STATE" || printf closed)"
+    PLAN_VERDICT="APPROVE APPROVE"
+  }
+  run human_gate plan planner "$run" <<<$'v\na'
+  [ "$status" -eq 0 ]
+  [[ $output == *"another re"*"iew round"*"plan round 3, gate note"*"plan for toy-1"* ]]
+  [[ $output != *"asked planner"* ]]
+  [ "$(cat "$TMP/recorded")" = $'plan sent back for another review round\nplan approved' ]
+  # the dialog's choice, as its hook leaves it; the human approves once the plan is back
+  plan_round() {
+    printf 'plan round %s, gate %s\n' "$1" "$(gate_waiting "$TASK_STATE" || printf closed)"
+    PLAN_VERDICT="APPROVE APPROVE"
+    (
+      gate_opens
+      : >"$TASK_STATE/approved"
+    ) >/dev/null 2>&1 3>&- &
+  }
+  hint_marked
+  (
+    hint_seen
+    : >"$TASK_STATE/again"
+  ) 3>&- &
+  run human_gate plan planner "$run" </dev/null
+  wait
+  [ "$status" -eq 0 ]
+  [[ $output == *"another review round asked for in the planner's dialog"*"plan round 3, gate note"*"plan for toy-1"*"approved in a pane or with factory approve"* ]]
+  [[ $output != *"asked planner"* ]]
+  [ ! -e "$TASK_STATE/again" ]
+  # a build at its approval has both reviewers' approval already
+  BRANCH=work
+  measured_base() { printf main; }
+  run human_gate build builder "$run" <<<$'v\na'
+  [ "$status" -eq 0 ]
+  [[ $output == *"a, r or b?"* ]]
+  [[ $output != *"plan round"* ]]
 }
 
 @test "an approval gate opens afresh: answers left from before go, and a plan waiver with them" {
@@ -795,12 +849,15 @@ context_of() {
   printf 'stale\n' >"$TASK_STATE/reject.md"
   : >"$TASK_STATE/aborted"
   : >"$TASK_STATE/approved"
+  : >"$TASK_STATE/again"
   waive
   run human_gate plan planner "$TMP" <<<"a"
   [ "$status" -eq 0 ]
   [[ $output != *"a pane or"* ]] # no answer from a file: the stale ones went
+  [[ $output != *"another review round asked for"* ]]
   [ ! -e "$TASK_STATE/reject.md" ]
   [ ! -e "$TASK_STATE/aborted" ]
+  [ ! -e "$TASK_STATE/again" ]
   [ ! -e "$TASK_STATE/allow-protected" ]
 }
 
@@ -810,15 +867,15 @@ context_of() {
   printf 'the plan\n' >"$TMP/plan.md"
   printf 'split the module in two\n' >"$TMP/plan-changes.md"
   run show_for_approval plan "$TMP"
-  [[ $output == *"plan for toy-1"*"the plan"*"changed after your note"*"split the module in two"* ]]
+  [[ $output == *"plan for toy-1"*"the plan"*"changed since you saw the plan"*"split the module in two"* ]]
   [ ! -e "$TMP/plan-changes.md" ]
   run show_for_approval plan "$TMP"
   [ "$status" -eq 0 ]
   [[ $output == *"plan for toy-1"* ]]
-  [[ $output != *"changed after your note"* ]]
+  [[ $output != *"changed since you saw the plan"* ]]
 }
 
-@test "plan approval: the last plan review round's verdicts and where its notes are" {
+@test "plan approval: how the last plan review round went, in words, and where its notes are" {
   fake_task
   printf 'the plan\n' >"$TMP/plan.md"
   run show_for_approval plan "$TMP"
@@ -831,14 +888,16 @@ context_of() {
   printf 'VERDICT: REVISE\n' >"$TMP/plan-review-2-build.md"
   touch -t 202001010000 "$TMP"/plan-review-*.md # the planner revised the plan after them
   run show_for_approval plan "$TMP"
-  [[ $output == *"plan review round 2: APPROVE REVISE (plan changed since), notes in $TMP/plan-review-2.md and $TMP/plan-review-2-build.md"* ]]
+  [[ $output == *"plan review round 2: reviewer approved, builder objected; the plan changed since, not reviewed again. Notes in $TMP/plan-review-2.md and $TMP/plan-review-2-build.md"* ]]
   printf 'VERDICT: APPROVE\n' >"$TMP/plan-review-2-build.md"
   touch -t 202001010000 "$TMP/plan.md" # both approved the plan as it stands
   run show_for_approval plan "$TMP"
-  [[ $output == *"plan review round 2: APPROVE APPROVE, notes in"* ]]
+  [[ $output == *"plan review round 2: reviewer approved, builder approved. Notes in"* ]]
   touch -t 201901010000 "$TMP"/plan-review-*.md # then a note or an edit changed the plan
   run show_for_approval plan "$TMP"
-  [[ $output == *"plan review round 2: APPROVE APPROVE (plan changed since), notes in"* ]]
+  [[ $output == *"plan review round 2: reviewer approved, builder approved; the plan changed since, not reviewed again. Notes in"* ]]
+  printf 'no verdict here\n' >"$TMP/plan-review-2.md"
+  [ "$(plan_verdicts "$TMP")" = "review round 2: reviewer gave no verdict, builder approved; the plan changed since, not reviewed again" ]
 }
 
 @test "plan approval: a plan that does not end saying which protected paths the build changes is flagged" {
@@ -900,10 +959,10 @@ P
 }
 
 @test "key: coloured by what it does at a terminal, plain otherwise" {
-  [ "$(key a)$(key p)$(key r)$(key b)" = aprb ] # the tests' stderr is no terminal
-  run script -qec "bash -c 'source \"$BATS_TEST_DIRNAME/../factory\"; key a; key p; key r; key b'" /dev/null
+  [ "$(key a)$(key p)$(key r)$(key v)$(key b)" = aprvb ] # the tests' stderr is no terminal
+  run script -qec "bash -c 'source \"$BATS_TEST_DIRNAME/../factory\"; key a; key p; key r; key v; key b'" /dev/null
   [ "$status" -eq 0 ]
-  [[ $output == *$'\033[1;32ma\033[0m\033[1;32mp\033[0m\033[1;33mr\033[0m\033[1;31mb\033[0m'* ]]
+  [[ $output == *$'\033[1;32ma\033[0m\033[1;32mp\033[0m\033[1;33mr\033[0m\033[1;33mv\033[0m\033[1;31mb\033[0m'* ]]
 }
 
 @test "gate_dialog_shown: a dialog on the screen counts, however herdr writes the screen, in both of Claude Code's looks" {
@@ -952,7 +1011,8 @@ P
   run human_gate plan planner "$TMP" <<<"a"
   [ "$status" -eq 0 ]
   grep -q '^agent prompt planner Ask the human with your AskUserQuestion tool: one question, header "fy plan"' "$TMP/herdr.log"
-  grep -qF '"Approve, allow protected paths" (described as "Allows the protected paths the plan names: mise.toml, .factory/gate")' "$TMP/herdr.log"
+  grep -qF '"Approve, allow protected paths" (described as "Allows the protected paths the plan names: mise.toml, .factory/gate"), "Another review round" (' "$TMP/herdr.log"
+  grep -qF 'text "Approve the plan for toy-1, or' "$TMP/herdr.log" # not reviewed yet
   grep -qx 'agent send-keys planner esc' "$TMP/herdr.log"
   [[ $output == *"planner: dismissed its approval dialog, answered elsewhere"* ]]
   [[ $output == *"talk to the planner, after Esc on its dialog, first if you like"* ]]
@@ -969,6 +1029,13 @@ P
   [ "$status" -eq 0 ]
   [ "$(grep -c 'send-keys' "$TMP/herdr.log")" -eq 0 ]
   [ "$(grep -c '^plan approved$' "$TMP/recorded")" -eq 3 ]
+  # a plan revised after its last review says so in the question, not in Factory's terminal alone
+  printf 'VERDICT: APPROVE\n' >"$TMP/plan-review-1.md"
+  printf 'VERDICT: REVISE\n' >"$TMP/plan-review-1-build.md"
+  touch -t 202001010000 "$TMP"/plan-review-1*.md
+  run human_gate plan planner "$TMP" <<<"a"
+  [ "$status" -eq 0 ]
+  grep -qF 'text "Plan review round 1: reviewer approved, builder objected; the plan changed since, not reviewed again. Approve the plan for toy-1, or' "$TMP/herdr.log"
 }
 
 @test "approval dialog: none for an agent that runs without its hooks, as Herdr restores agents" {
@@ -1108,7 +1175,7 @@ P
   for c in "cmd_approve $REPO toy-9" "cmd_reject $REPO toy-9 later" "cmd_abort $REPO toy-9"; do
     run $c
     [ "$status" -eq 1 ]
-    [[ $output == *"the plan of toy-9 is in the review round after your note; answer once it is back"* ]]
+    [[ $output == *"the plan of toy-9 is being reviewed again; answer once it is back"* ]]
   done
   printf 'typing %s\n' "$$" >"$st/waiting" # a note typed at Factory's terminal
   for c in "cmd_approve $REPO toy-9" "cmd_reject $REPO toy-9 later" "cmd_abort $REPO toy-9"; do
@@ -1177,7 +1244,7 @@ P
 @test "dialog-hook: Factory's approval dialog answers the gate as approve, reject and abort do; other answers are recorded" {
   make_repo
   task_worktree
-  local run="$TMP/wt-9/.factory/run" opts='[{"label":"Approve"},{"label":"Approve, allow protected paths"},{"label":"Abort"}]'
+  local run="$TMP/wt-9/.factory/run" opts='[{"label":"Approve"},{"label":"Approve, allow protected paths"},{"label":"Another review round"},{"label":"Abort"}]'
   local q="Approve the plan for toy-9, or type a note to have it revised?"
   local st
   st=$(task_state "$REPO" toy-9) # where the commands answer a waiting run
@@ -1240,8 +1307,14 @@ P
   dialog "fy plan" "$q" "$opts" "$note" | cmd_dialog_hook plan toy-9 "$run" "$st"
   [ "$(cat "$st/reject.md")" = "$note" ]
   rm -f "$st/reject.md"
+  dialog "fy plan" "$q" "$opts" "Another review round" | cmd_dialog_hook plan toy-9 "$run" "$st"
+  [ -e "$st/again" ]
+  rm "$st/again"
   # a dialog for another gate, a closed gate, or a choice Factory did not offer: nothing sent
   printf 'build %s\n' "$$" >"$st/waiting"
+  run cmd_dialog_hook build toy-9 "$run" "$st" < <(dialog "fy build" "$q" "$opts" "Another review round")
+  [ "$status" -eq 1 ]
+  [[ $output == *"another review round is for the plan; toy-9 waits with its build"* ]]
   run cmd_dialog_hook plan toy-9 "$run" "$st" < <(dialog "fy plan" "$q" "$opts" Approve)
   [ "$status" -eq 1 ]
   [[ $output == *"that dialog was about the plan of toy-9, whose build waits now"* ]]
@@ -1254,6 +1327,7 @@ P
   [ "$status" -eq 1 ]
   [[ $output == *'choice "Maybe" is none Factory knows'* ]]
   [ ! -e "$st/approved" ]
+  [ ! -e "$st/again" ]
   [ ! -e "$st/reject.md" ]
   [ ! -e "$st/aborted" ]
 }
@@ -2243,7 +2317,7 @@ IN
   protected_globs() { :; }
   BRANCH=work
   [[ $(build_prompt) == *"The human approves, revises or aborts the build in the dialog Factory has you show, or with !fy approve, !fy reject '<note>' or !fy abort; never run these, and when the human tells you such a thing in words, tell them which to type."* ]]
-  [[ $(gate_dialog_prompt plan) == *'header "fy plan", text "Approve the plan for toy-1, or type a note to have it revised?", options "Approve", "Approve, allow protected paths" (described as "Allows the protected paths the plan names: none") and "Abort", in that order'*"do not act on it or run anything"* ]]
+  [[ $(gate_dialog_prompt plan) == *'header "fy plan", text "Approve the plan for toy-1, or type a note to have it revised?", options "Approve", "Approve, allow protected paths" (described as "Allows the protected paths the plan names: none"), "Another review round" (described as "Both reviewers check the plan as it is now, until both approve") and "Abort", in that order'*"do not act on it or run anything"* ]]
   [[ $(gate_dialog_prompt build) == *'header "fy build"'*'options "Approve" and "Abort", in that order'* ]]
   [[ $(plan_fix_prompt 1) == *"reply with the plan's content"* ]]
   [[ $(plan_note_prompt "split it") == *"Reply with the content of plan-changes.md"* ]]
@@ -2315,7 +2389,7 @@ IN
   [ "$(cat "$WT/run.sh")" = "echo hi" ]
 }
 
-@test "plan_phase: a rerun after the plan was written reviews it from the round it waits for, without planning again; a note's round leaves it reviewed" {
+@test "plan_phase: a rerun after the plan was written reviews it from the round it waits for, without planning again; a note's rounds leave it reviewed" {
   fake_task
   WT=$TMP
   TASK_DESC="" GATE=true FACTORY_FRESH=0
@@ -2375,13 +2449,24 @@ IN
   run plan_phase "$TMP" written
   [ "$status" -eq 0 ]
   [[ $output == *"planning"*"planned at "$'\n'*"review plan-review-1.md at written 1"* ]]
-  # a note's round at the approval leaves the plan reviewed: a rerun comes back to the gate
+  # a note's rounds at the approval leave the plan reviewed: a rerun comes back to the gate.
+  # They go on until both reviewers approve
   mark reviewed
   : >"$TMP/n"
-  printf '%s\n' REVISE APPROVE >"$TMP/verdicts"
+  printf '%s\n' REVISE APPROVE APPROVE REVISE APPROVE APPROVE >"$TMP/verdicts"
   run take_note plan planner "split it"
   [ "$status" -eq 0 ]
-  [[ $output == *"review plan-review-"*" at reviewed"* ]]
+  [ "$(grep '^review' <<<"$output" | paste -sd,)" = "review plan-review-2.md at reviewed,review plan-review-2-build.md at reviewed,review plan-review-3.md at reviewed,review plan-review-3-build.md at reviewed,review plan-review-4.md at reviewed,review plan-review-4-build.md at reviewed" ]
+  [ "$(grep -c '^revised at reviewed' <<<"$output")" -eq 3 ] # for the note, and after rounds 2 and 3
+  [[ $output != *"unreviewed"* ]]
+  [ "$(resume_point)" = reviewed ]
+  # or until FACTORY_PLAN_ROUNDS more are used up
+  : >"$TMP/n"
+  printf '%s\n' REVISE REVISE REVISE REVISE REVISE REVISE >"$TMP/verdicts"
+  FACTORY_PLAN_ROUNDS=2 run review_again
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^review plan-review-' <<<"$output")" -eq 4 ]
+  [[ $output == *"plan review round 5"*"plan review round 6"*"the revision after round 6 goes on unreviewed" ]]
   [ "$(resume_point)" = reviewed ]
 }
 
@@ -2397,7 +2482,9 @@ IN
   approve_plan() { printf 'approve_plan\n'; }
   build_phase() { printf 'build_phase%s\n' "${2:+ $2}"; }
   finish_task() { printf 'finish_task\n'; }
-  FACTORY_FRESH=0
+  gate_dialog_shown() { return 1; }
+  turn_ends() { printf 'its turn ends\n'; }
+  PLAN_AGENT=planner FACTORY_FRESH=0
   run run_task "$REPO" toy-1
   [ "$status" -eq 0 ]
   [ "$(grep -v '^\S*\[factory' <<<"$output" | paste -sd,)" = plan_phase,build_phase,finish_task ]
@@ -2409,6 +2496,10 @@ IN
   mark reviewed
   run run_task "$REPO" toy-1
   [ "$status" -eq 0 ]
+  # a revision the stopped run asked for comes first: the plan before it is not the one to approve
+  [ "$(grep -v '^\S*\[factory' <<<"$output" | paste -sd,)" = "its turn ends,approve_plan,build_phase,finish_task" ]
+  gate_dialog_shown() { :; } # the approval's own dialog, open still: its answer is what the gate waits for
+  run run_task "$REPO" toy-1
   [ "$(grep -v '^\S*\[factory' <<<"$output" | paste -sd,)" = approve_plan,build_phase,finish_task ]
   mark planned
   run run_task "$REPO" toy-1
@@ -2714,7 +2805,7 @@ IN
   [[ $output == *"asked builder: Anything a future agent"* ]]
 }
 
-@test "plan approval: a note gets a plan round of its own, its reviewers told of the note" {
+@test "plan approval: a note gets plan rounds of its own, their reviewers told of the note" {
   make_repo
   fake_task
   WT=$REPO
@@ -2731,17 +2822,24 @@ IN
     printf 'review %s %s: %s\n' "$1" "${3##*/}" "$2"
     printf 'VERDICT: APPROVE\n' >"$3"
   }
+  mkdir -p "$TASK_STATE"
+  printf -- '- note on the plan: keep the fetcher per epoch\n' >"$TASK_STATE/decisions.md" # as the gate records it
+  printf 'the fetcher is per epoch again\n' >"$run/plan-changes.md"
   run take_note plan planner "keep the fetcher per epoch"
   [ "$status" -eq 0 ]
   [[ $output == *"asked planner: The human reviewed"*"plan review round 3"* ]]
   [[ $output != *"asking it to revert"* ]] # the human's file is not the planner's
-  [[ $output == *"review codex plan-review-3.md: "*"Your notes from the previous review round are in .factory/run/plan-review-2.md"*"The human sent this note on the plan: keep the fetcher per epoch"*"review builder plan-review-3-build.md: "* ]]
-  [[ $output == *"review builder plan-review-3-build.md: "*"plan-review-2-build.md"*"keep the fetcher per epoch"* ]]
+  [[ $output == *"review codex plan-review-3.md: "*"Your notes from the previous review round are in .factory/run/plan-review-2.md"*"The human's answers and notes on this task are in .factory/run/decisions.md: check the plan against them as well"*"for the last note, or why not, is in .factory/run/plan-changes.md"*"review builder plan-review-3-build.md: "* ]]
+  [[ $output == *"review builder plan-review-3-build.md: "*"plan-review-2-build.md"*"The human's answers and notes"*"plan-changes.md"* ]]
   [[ $output == *"plan verdicts: APPROVE APPROVE"* ]]
   [[ $output != *"plan revision"* ]]
   # an objection gets the planner's revision before the plan goes back to the human, added to
   # its summary; a change to the code in that turn is the planner's to revert, the human's is not
-  ask_for_file() { printf 'VERDICT: REVISE\n' >"$3"; }
+  mark reviewed    # as the plan is once it is before the human
+  ask_for_file() { # round 4 objects, round 5 has the revision
+    printf 'review %s %s: %s\n' "$1" "${3##*/}" "$2"
+    if [[ $3 == *plan-review-4* ]]; then printf 'VERDICT: REVISE\n' >"$3"; else printf 'VERDICT: APPROVE\n' >"$3"; fi
+  }
   ask() {
     printf 'asked %s: %s\n' "$1" "$2"
     case $2 in
@@ -2751,10 +2849,14 @@ IN
   }
   run take_note plan planner "keep the fetcher per epoch"
   [ "$status" -eq 0 ]
-  [[ $output == *"plan review round 4"*"plan revision"*"asked planner: Reviewers left notes on your plan in .factory/run/plan-review-4.md"*"Add to .factory/run/plan-changes.md what you changed now and why, and where the plan no longer follows the note"*"asking it to revert"*" M run.sh"* ]]
+  [[ $output == *"plan review round 4"*"plan revision"*"asked planner: Reviewers left notes on your plan in .factory/run/plan-review-4.md"*"Add to .factory/run/plan-changes.md what you changed now and why, and where the plan no longer follows a note of the human"*"asking it to revert"*" M run.sh"*"plan review round 5"*"review codex plan-review-5.md: "*"The human's answers and notes"*"plan verdicts: APPROVE APPROVE" ]]
   [[ $output != *"fixture.csv"* ]]
   [ -e "$REPO/fixture.csv" ]
-  [[ $(plan_fix_prompt 4) != *"plan-changes.md"* ]] # only a note's round has a summary
+  # what a round they asked for changes is summed up for the human too, what one before they saw
+  # the plan changes is not
+  [[ $(plan_fix_prompt 4) == *"Add to .factory/run/plan-changes.md what you changed now and why, and where the plan no longer follows a note of the human."* ]]
+  mark written 4
+  [[ $(plan_fix_prompt 4) != *"plan-changes.md"* ]]
 }
 
 @test "plan rounds: one cut off before the builder's notes does not count, and runs again" {
@@ -2771,7 +2873,7 @@ IN
   printf 'VERDICT: REVISE\n' >"$run/plan-review-2.md" # Codex's, then a Ctrl-C before the builder's
   [ "$(plan_rounds "$run")" = 1 ]
   run show_for_approval plan "$run"
-  [[ $output == *"plan review round 1: APPROVE APPROVE (plan changed since), notes in"* ]]
+  [[ $output == *"plan review round 1: reviewer approved, builder approved; the plan changed since, not reviewed again. Notes in"* ]]
   ask_for_file() { # what a reviewer finds of the cut-off round when asked
     printf 'review %s %s: left over %s\n' "$1" "${3##*/}" "$([[ -e $3 ]] && printf yes || printf no)"
     printf 'VERDICT: APPROVE\n' >"$3"
@@ -5895,13 +5997,15 @@ SH
   answer_event "plan approved, protected paths allowed"
   answer_event $'note on the build: rename the flag\nand its test'
   answer_event "build aborted"
+  answer_event "plan sent back for another review round"
   answer_event "the planner asked: Which flag? Answer: --verbose Notes: the one approved" # no gate's
   run jq -c '[.gate, .answer, .note]' "$TMP/events.jsonl"
   [ "${lines[0]}" = '["plan","approve",""]' ]
   [ "${lines[1]}" = '["plan","waive",""]' ]
   [ "${lines[2]}" = '["build","note","rename the flag\nand its test"]' ]
   [ "${lines[3]}" = '["build","abort",""]' ]
-  [ "${#lines[@]}" -eq 4 ]
+  [ "${lines[4]}" = '["plan","again",""]' ]
+  [ "${#lines[@]}" -eq 5 ]
   [ "$(jq -s 'map(.secs >= 42) | all' "$TMP/events.jsonl")" = true ]
 }
 
