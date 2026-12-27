@@ -2789,7 +2789,7 @@ IN
   WT=$TMP BRANCH=work WS=w1 BUILD_AGENT=builder
   ROUND=1 VERDICT=""
   STALLED="the guardrails failed (clean commits) and the builder's turn after that changed nothing they check"
-  ask() { printf 'asked %s: %.30s\n' "$1" "$2"; }
+  take_turn() { printf 'asked %s: %.30s\n' "$1" "$2"; }
   bd_note() { printf 'note on %s: %s\n' "$2" "$3"; }
   bd_push() { :; }
   run finish_task "$TMP"
@@ -3388,9 +3388,29 @@ JSON
   [ "$(grep -c '^agent prompt' "$TMP/prompts")" -eq 1 ]
   [ "$(tail -n 1 "$TMP/prompts")" = wait ] # its turn waited out
   [[ $output != *"still"* ]]
-  # one that never went in: no state change for 20 s, so it goes again, three times at most
+  # so does one whose turn failed before Herdr looked, as at a usage limit: Herdr saw no change
+  # of state, but the session has the turn
   rm -f "$TMP/gets" "$TMP/prompts"
   agent_seq() { printf 4; }
+  codex_says null
+  agent_session() { # asked after the prompt: the turn is there by then
+    printf '{"timestamp":"%s","type":"event_msg","payload":{"type":"task_complete"}}\n' "$(jq -nr 'now + 0.2 | "\(floor | todate[:-1]).\((. - floor) * 1000 | floor | "00\(.)"[-3:])Z"')" \
+      >"$TMP/codex/sessions/2026/12/27/rollout-2026-12-27T10-00-00-s-1.jsonl"
+    printf 'codex s-1\n'
+  }
+  run ask t-review "review the plan"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^agent prompt' "$TMP/prompts")" -eq 1 ]
+  # the turn before may have ended in the same second; it is not this one
+  local at
+  at=$(jq -n '1798372450.5')
+  printf '{"timestamp":"2026-12-27T11:54:10.499Z","type":"event_msg","payload":{"type":"task_complete"}}\n' >"$TMP/codex/sessions/2026/12/27/rollout-2026-12-27T10-00-00-s-2.jsonl"
+  agent_session() { printf 'codex s-2\n'; }
+  run session_moved t-review "$at"
+  [ "$status" -ne 0 ]
+  session_moved t-review "$(jq -n "$at - 0.002")"
+  # one that never went in: no state change for 20 s, so it goes again, three times at most
+  rm -f "$TMP/gets" "$TMP/prompts"
   sleep() { [[ $1 != 1 ]] || printf s >>"$TMP/slept"; }
   run ask t-review "review the plan"
   [ "$status" -eq 1 ]
@@ -3410,12 +3430,12 @@ JSON
   }
   printf working >"$TMP/state"
   ask planner "the note"
-  [ "$(cut -d' ' -f1-2 "$TMP/herdr.log" | paste -sd,)" = "agent get,agent wait,agent read,agent get,agent prompt,agent read" ]
+  [ "$(cut -d' ' -f1-2 "$TMP/herdr.log" | paste -sd,)" = "agent get,agent wait,agent read,agent get,agent prompt,agent read,agent get" ]
   grep -q '^agent wait planner --until idle --until done --until blocked ' "$TMP/herdr.log"
   printf 'done' >"$TMP/state"
   : >"$TMP/herdr.log"
   ask planner "the note"
-  [ "$(cut -d' ' -f1-2 "$TMP/herdr.log" | paste -sd,)" = "agent get,agent read,agent get,agent prompt,agent read" ]
+  [ "$(cut -d' ' -f1-2 "$TMP/herdr.log" | paste -sd,)" = "agent get,agent read,agent get,agent prompt,agent read,agent get" ]
   # a state it cannot read stops it before any prompt, also inside $(...), where errexit is off
   herdr() {
     printf '%s\n' "$*" >>"$TMP/herdr.log"
@@ -3459,7 +3479,7 @@ JSON
   run ask planner "the plan, please"
   [ "$status" -eq 0 ]
   [[ $output == *"planner is waiting for your input"* ]]
-  [ "$(cut -d' ' -f1-2 "$TMP/herdr.log" | paste -sd,)" = "agent get,agent read,agent read,agent read,agent wait,agent read,agent get,agent prompt,agent read" ]
+  [ "$(cut -d' ' -f1-2 "$TMP/herdr.log" | paste -sd,)" = "agent get,agent read,agent read,agent read,agent wait,agent read,agent get,agent prompt,agent read,agent get" ]
   # a question asked in the turn, which Herdr takes for its end: the human is told, and ask waits
   : >"$TMP/herdr.log"
   : >"$TMP/reads"
@@ -3479,7 +3499,7 @@ JSON
   run ask planner "the plan, please"
   [ "$status" -eq 0 ]
   [[ $output == *"planner is waiting for your input"* ]]
-  [ "$(cut -d' ' -f1-2 "$TMP/herdr.log" | paste -sd,)" = "agent get,agent read,agent get,agent prompt,agent read,agent read,agent read,agent wait,agent read" ]
+  [ "$(cut -d' ' -f1-2 "$TMP/herdr.log" | paste -sd,)" = "agent get,agent read,agent get,agent prompt,agent read,agent read,agent read,agent wait,agent read,agent get" ]
   # a retry after Herdr refused the prompt waits for an open question too
   : >"$TMP/herdr.log"
   : >"$TMP/reads"
@@ -3652,6 +3672,243 @@ JSON
   run await_answer t-build
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+# claude_says entry...: the transcript of Claude Code's session s-1, a JSON line an entry
+claude_says() {
+  export CLAUDE_CONFIG_DIR=$TMP/claude
+  mkdir -p "$TMP/claude/projects/-a-worktree"
+  printf '%s\n' "$@" >"$TMP/claude/projects/-a-worktree/s-1.jsonl"
+}
+
+# codex_says error-json: the rollout of Codex's session s-1, whose last turn ended with that error
+codex_says() {
+  export CODEX_HOME=$TMP/codex
+  mkdir -p "$TMP/codex/sessions/2026/12/27"
+  printf '%s\n' '{"type":"event_msg","payload":{"type":"task_started"}}' \
+    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"error\":$1}}" \
+    '{"type":"event_msg","payload":{"type":"thread_settings_applied"}}' \
+    >"$TMP/codex/sessions/2026/12/27/rollout-2026-12-27T10-00-00-s-1.jsonl"
+}
+
+@test "claude_error: the API error that ended the last turn, its kind, a limit's reset and its text; none after a turn that ended by itself" {
+  local ask='{"type":"user","message":{"content":"the plan, please"}}'
+  local limit='{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","apiError":"usage_limit_reached","quotaLimits":{"resetsAt":1796076000},"message":{"stop_reason":"stop_sequence","content":[{"type":"text","text":"You'"'"'ve hit your Fable limit · resets 11pm"}]}}'
+  claude_says "$ask" "$limit" '{"type":"system","subtype":"informational","content":"Usage limit reached"}' '{"type":"custom-title"}' 'half a li'
+  [ "$(claude_error s-1)" = "limit 1796076000 You've hit your Fable limit · resets 11pm" ]
+  claude_says "$ask" "$limit" "$ask" # prompted since: another turn, under way
+  [ -z "$(claude_error s-1)" ]
+  claude_says "$ask" "$limit" '{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"DONE"}]}}'
+  [ -z "$(claude_error s-1)" ]
+  claude_says "$ask" '{"type":"assistant","message":{"content":[{"type":"text","text":"DONE"}]}}' "${limit/\{/\{\"isSidechain\":true,}" # a subagent's
+  [ -z "$(claude_error s-1)" ]
+  local kind error
+  while read -r kind error; do
+    claude_says "$ask" "{\"type\":\"assistant\",\"isApiErrorMessage\":true,\"error\":\"$error\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"API\\nError\"}]}}"
+    [ "$(claude_error s-1)" = "$kind 0 API Error" ]
+  done <<'T'
+outage server_error
+account authentication_failed
+account billing_error
+account model_not_found
+other invalid_request
+other one_of_next_year
+T
+  [ -z "$(claude_error s-2)" ] # no transcript
+  [ -z "$(claude_error "")" ]
+}
+
+@test "codex_error: the error that ended the last turn, its kind, a limit's reset and its text; none after a turn that ended by itself" {
+  local kind error
+  while IFS='|' read -r kind error; do
+    codex_says "$error"
+    printf '%s: %s\n' "$error" "$(codex_error s-1)" # shown if the check below fails
+    [ "$(codex_error s-1)" = "$kind" ]
+  done <<'T'
+outage 0 unexpected status 503|{"message":"unexpected status 503","codex_error_info":{"http_connection_failed":{"http_status_code":503}}}
+outage 0 exceeded retry limit, last status: 429|{"message":"exceeded retry limit, last status: 429","codex_error_info":{"response_too_many_failed_attempts":{"http_status_code":429}}}
+outage 0 high demand|{"message":"high demand","codex_error_info":"internal_server_error"}
+outage 0 no connection|{"message":"no connection","codex_error_info":{"http_connection_failed":{"http_status_code":null}}}
+outage 0 stream disconnected before completion: closed|{"message":"stream disconnected before completion: closed","codex_error_info":"other"}
+other 0 stream disconnected before completion: reason: content_filter|{"message":"stream disconnected before completion: reason: content_filter","codex_error_info":"other"}
+other 0 unexpected status 413|{"message":"unexpected status 413","codex_error_info":{"http_connection_failed":{"http_status_code":413}}}
+other 0 flagged|{"message":"flagged","codex_error_info":"invalid_prompt"}
+account 0 unexpected status 401|{"message":"unexpected status 401","codex_error_info":{"http_connection_failed":{"http_status_code":401}}}
+account 0 sign in again|{"message":"sign in\nagain","codex_error_info":"unauthorized"}
+account 0 not supported|{"message":"not supported","codex_error_info":"model_not_found"}
+limit 0 spend limit|{"message":"spend limit","codex_error_info":"organization_spend_limit_exceeded"}
+T
+  # when a usage limit is reset, in Codex's two ways to say it
+  export TZ=UTC
+  codex_says '{"message":"Usage limit hit. Visit https://a.example/usage or try again at Nov 29th, 2026 12:29 AM.","codex_error_info":"usage_limit_exceeded"}'
+  [ "$(codex_error s-1)" = "limit $(date -d '2026-11-29 00:29' +%s) Usage limit hit. Visit https://a.example/usage or try again at Nov 29th, 2026 12:29 AM." ]
+  [ "$(codex_reset "or try again at 2:52 PM.")" = "$(date -d 'today 14:52' +%s)" ]
+  [ "$(codex_reset "or try again later.")" = 0 ]
+  date() { return 1; } # a date that cannot read it, as macOS's
+  [ "$(codex_reset "or try again at 2:52 PM.")" = 0 ]
+  unset -f date
+  # a turn under way since, one that ended by itself, and a session without a rollout
+  printf '{"type":"event_msg","payload":{"type":"task_started"}}\n' >>"$TMP/codex/sessions/2026/12/27/rollout-2026-12-27T10-00-00-s-1.jsonl"
+  [ -z "$(codex_error s-1)" ]
+  codex_says null
+  [ -z "$(codex_error s-1)" ]
+  [ -z "$(codex_error s-2)" ]
+}
+
+@test "next_try: a minute after the first error, then at most fifteen apart; a known reset is waited for, an hour at most" {
+  local now try mins reset
+  after() { # try reset-in-seconds -> the minutes until the next try
+    now=$(printf '%(%s)T' -1)
+    mins=$((($(next_try "$1" "$((now + $2))") - now + 30) / 60))
+  }
+  while read -r try want; do
+    after "$try" 0
+    [ "$mins" -eq "$want" ]
+  done <<<$'1 1\n2 2\n3 4\n4 8\n5 15\n6 15\n70 15'
+  now=$(printf '%(%s)T' -1)
+  reset=$((now + 600)) # it comes after the reset, for Claude Code to go on by itself first
+  (($(next_try 1 "$reset") > reset + 110 && $(next_try 1 "$reset") <= reset + 181))
+  after 1 90000 # tomorrow
+  [ "$mins" -eq 60 ]
+}
+
+# erring agent-kind: Herdr's word on an agent of that CLI whose turns a test's take_turn stands
+# in for; each turn leaves the next error of $TMP/errors, "none" for none, in its session
+erring() {
+  local kind=$1
+  fake_task
+  POLL_SECONDS=0
+  : >"$TMP/turns"
+  toast() { printf 'toast: %s: %s\n' "$1" "$2"; }
+  eval "agent_session() { printf '%s s-1\n' $kind; }"
+  agent_status() { printf 'done\n'; }
+  agent_seen() { agent_status; }
+  next_try() { printf '0\n'; } # due at once
+  take_turn() {
+    printf 'prompt: %s\n' "$2"
+    ended
+  }
+  turn_ends() {
+    printf 'its turn seen to its end\n'
+    ended
+  }
+  ended() {
+    local error
+    printf 'x' >>"$TMP/turns"
+    error=$(sed -n "$(wc -c <"$TMP/turns")p" "$TMP/errors")
+    if [[ $error == none ]]; then codex_says null; else codex_says "{\"message\":\"it broke: $error.\",\"codex_error_info\":\"$error\"}"; fi
+  }
+}
+
+@test "ask: a turn a usage limit or an outage cut off goes on once that has passed, the human told once; the wait is on record, apart from the turns" {
+  erring codex
+  printf '%s\n' usage_limit_exceeded usage_limit_exceeded server_overloaded none >"$TMP/errors"
+  run ask t-review "review it"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^prompt: review it$' <<<"$output")" -eq 1 ]
+  [ "$(grep -c '^prompt: An error cut your last turn off' <<<"$output")" -eq 3 ]
+  [ "$(grep -c '^toast: toy-1: t-review stopped on an error, and the run waits for it to pass: it broke: usage_limit_exceeded.' <<<"$output")" -eq 1 ]
+  [[ $output == *"t-review: next try at "* ]]
+  [ "$(jq -sc 'map(select(.event == "wait") | [.agent, .why, .error])' "$TMP/events.jsonl")" = '[["review","limit","it broke: usage_limit_exceeded."],["review","limit","it broke: usage_limit_exceeded."],["review","outage","it broke: server_overloaded."]]' ]
+  [ "$(jq -s 'map(select(.event == "turn")) | length' "$TMP/events.jsonl")" -eq 4 ]
+  # an outage is worth a toast only when it lasts
+  : >"$TMP/turns"
+  printf '%s\n' server_overloaded server_overloaded none >"$TMP/errors"
+  run ask t-review "review it"
+  [[ $output != *"toast: "* ]]
+  : >"$TMP/turns"
+  printf '%s\n' server_overloaded server_overloaded server_overloaded server_overloaded none >"$TMP/errors"
+  run ask t-review "review it"
+  [ "$(grep -c '^toast: ' <<<"$output")" -eq 1 ]
+  # a limit after an outage is news, and so is the next one after the one waited for was reset
+  : >"$TMP/turns"
+  printf '%s\n' server_overloaded usage_limit_exceeded usage_limit_exceeded usage_limit_exceeded none >"$TMP/errors"
+  codex_reset() { # the third turn's error names another reset, the fourth's the same but for a minute
+    case $(wc -c <"$TMP/turns") in 2) echo 1000000 ;; 3) echo 1018000 ;; *) echo 1018060 ;; esac
+  }
+  run ask t-review "review it"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^toast: ' <<<"$output")" -eq 2 ]
+}
+
+@test "ask: an agent quit while the run waits ends the run, naming the error it waited for" {
+  erring codex
+  printf 'usage_limit_exceeded\n' >"$TMP/errors"
+  next_try() { printf '9999999999\n'; } # a try that never comes
+  : >"$TMP/looks"
+  agent_seen() { # Herdr slow to answer once, then the agent gone
+    printf 'x' >>"$TMP/looks"
+    [[ $(wc -c <"$TMP/looks") != 2 ]] || printf 'done\n'
+  }
+  run ask t-review "review it"
+  [ "$status" -eq 1 ]
+  [ "$(wc -c <"$TMP/looks")" -eq 5 ]
+  [[ $output == *"t-review was quit while the run waited for its error to pass; rerun to take the task up again, which starts it anew. The error: it broke: usage_limit_exceeded."* ]]
+}
+
+@test "ask: an agent that works again by itself, as Claude Code does once a limit is reset, is not prompted again" {
+  erring codex
+  printf '%s\n' usage_limit_exceeded none >"$TMP/errors"
+  next_try() { printf '9999999999\n'; } # a try that never comes
+  : >"$TMP/looks"
+  agent_status() { # at work from the third look on
+    printf 'x' >>"$TMP/looks"
+    if (($(wc -c <"$TMP/looks") < 3)); then printf 'done\n'; else printf 'working\n'; fi
+  }
+  run ask t-plan "plan it"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^prompt: ' <<<"$output")" -eq 1 ]
+  [[ $output == *"t-plan works again"*"its turn seen to its end" ]]
+  # the human's word to it, answered between two looks: its session tells
+  : >"$TMP/looks"
+  : >"$TMP/turns"
+  agent_status() {
+    printf 'x' >>"$TMP/looks"
+    (($(wc -c <"$TMP/looks") < 3)) || codex_says null
+    printf 'done\n'
+  }
+  run ask t-plan "plan it"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^prompt: ' <<<"$output")" -eq 1 ]
+  [[ $output == *"t-plan works again"*"its turn seen to its end" ]]
+}
+
+@test "ask: a turn whose file is written is over, whatever cut off the words after it" {
+  erring codex
+  printf 'usage_limit_exceeded\n' >"$TMP/errors"
+  printf 'VERDICT: APPROVE\n' >"$TMP/review-1.md"
+  run ask t-review "review it" "$TMP/review-1.md"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^prompt: ' <<<"$output")" -eq 1 ]
+  [[ $output != *"error"* ]]
+  # notes without their verdict, or a plan without its last line, are not all of it
+  printf '%s\n' usage_limit_exceeded none >"$TMP/errors"
+  : >"$TMP/turns"
+  printf 'the first of my notes\n' >"$TMP/review-1.md"
+  run ask t-review "review it" "$TMP/review-1.md"
+  [ "$(grep -c '^prompt: An error cut your last turn off' <<<"$output")" -eq 1 ]
+  : >"$TMP/turns"
+  printf '# a first draft\n' >"$TMP/plan.md"
+  run ask t-plan "plan it" "$TMP/plan.md"
+  [ "$(grep -c '^prompt: An error cut your last turn off' <<<"$output")" -eq 1 ]
+  : >"$TMP/turns"
+  printf '# the plan\n\nProtected paths: none\n' >"$TMP/plan.md"
+  run ask t-plan "plan it" "$TMP/plan.md"
+  [ "$(grep -c '^prompt: ' <<<"$output")" -eq 1 ]
+}
+
+@test "ask: an error only the human can settle stops the run at once, by its name; any other is told, and named where the file is missing" {
+  erring codex
+  printf 'unauthorized\n' >"$TMP/errors"
+  run ask t-review "review it"
+  [ "$status" -eq 1 ]
+  [[ $output == *"toast: toy-1 needs you: t-review: it broke: unauthorized."*"error:"*"t-review cannot go on: sign in again"*"then rerun to take the task up again. Its error: it broke: unauthorized." ]]
+  : >"$TMP/turns"
+  printf '%s\n' invalid_prompt invalid_prompt >"$TMP/errors"
+  run ask_for_file t-review "review it" "$TMP/review-1.md"
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^prompt: ' <<<"$output")" -eq 2 ]
+  [[ $output == *"t-review: its turn ended in an error: it broke: invalid_prompt."*"t-review never wrote $TMP/review-1.md (its error: it broke: invalid_prompt.); look at its pane"* ]]
 }
 
 @test "ask_for_file: asks once more when the file is missing, then gives up" {
@@ -5774,7 +6031,7 @@ SH
   make_repo
   add_origin
   task_opened
-  ask() { :; }
+  take_turn() { :; }
   bd() { :; }
   gh() { :; }
   ROUND=1 VERDICT=APPROVE FACTORY_PR=0
@@ -5799,7 +6056,7 @@ SH
   make_repo
   add_origin
   task_opened
-  ask() { :; }
+  take_turn() { :; }
   bd() { printf '%s\n' "$*" >>"$TMP/bd.log"; }
   gh() { :; }
   ROUND=1 VERDICT=APPROVE FACTORY_PR=1 FACTORY_COPILOT=1
@@ -5833,7 +6090,7 @@ SH
   make_repo
   add_origin
   task_opened
-  ask() { :; }
+  take_turn() { :; }
   gh() { :; }
   bd() {
     case "$*" in
@@ -5901,6 +6158,22 @@ SH
   [ "$output" = "{\"event\":\"run\",\"from\":\"written\",\"version\":\"$FACTORY_VERSION\",\"plan\":2,\"build\":2,\"review\":2,\"approval\":\"ask\",\"herdr\":\"0.9.5\",\"claude\":\"2.1.332\",\"codex\":\"\"}" ]
   run jq -c 'select(.event != "run") | del(.t, .task)' "$TMP/events.jsonl"
   [ "$output" = '{"event":"end","outcome":"failed","step":"building"}' ]
+}
+
+@test "run_begins: the end of a run that dies names the error its last turn ended in" {
+  fake_task
+  FACTORY_HOME=$TMP
+  dying() { # error: a run that dies after a turn that ended in it, if in any
+    run_begins planned
+    AGENT_ERROR=$1
+    die "the run cannot go on"
+  }
+  run dying "account 0 Your token has expired. Sign in."
+  [ "$status" -eq 1 ]
+  [ "$(jq -sc '.[-1] | [.event, .outcome, .why]' "$TMP/events.jsonl")" = '["end","failed","Your token has expired. Sign in."]' ]
+  run dying ""
+  [ "$status" -eq 1 ]
+  [ "$(jq -sc '.[-1] | [.event, .outcome, .why]' "$TMP/events.jsonl")" = '["end","failed",null]' ]
 }
 
 @test "timed_turn and run_end: a turn is recorded as it ends, and so far when the run ends in it" {
@@ -6082,6 +6355,8 @@ SH
   ev 09:31 bk-a1 guard ',"ok":1'
   ev 09:40 bk-a1 review ',"round":3,"verdicts":"APPROVE APPROVE"'
   ev 09:50 bk-a1 answer ',"gate":"build","answer":"approve","note":"","secs":200'
+  ev 09:52 bk-a1 wait ',"agent":"review","why":"limit","error":"usage limit","secs":7200'
+  ev 09:54 bk-a1 wait ',"agent":"review","why":"outage","error":"overloaded","secs":60'
   ev 09:55 bk-a1 end ',"outcome":"done","step":"finishing"'
   ev 09:55 bk-a1 tokens ',"agent":"plan","session":"s1","in":2000000,"cached":1800000,"out":50000'
   ev 09:55 bk-a1 tokens ',"agent":"build","session":"s2","in":3000000,"cached":2800000,"out":150000'
@@ -6100,6 +6375,7 @@ SH
   [[ $output == *"by Factory version"$'\n'"VERSION                  PLAN  BUILD  GATE  GUARD  REVISE  NOTES  AGENTS  GATING  YOU   TOKENS"$'\n'"0.1.11 (1 task, 1 done)     2      3     1      1       1      1     38m     20m  11m  5M/200k"$'\n'* ]]
   [[ $output != *"0.2.0 ("* ]] # a task still running counts in no mean
   [[ $output == *"guardrails that failed: tests 2, lines 1"* ]]
+  [[ $output == *"waited out, limits and outages: review 2h1m (2×)"* ]]
   # a note on one line, its lines' list markers and blank lines left out, cut nowhere off a terminal
   [[ $output == *"your notes, latest first:"$'\n'"  bk-a1      plan   2026-10-15  keep it in one module: · test it · no new flags · -1 as a default is fine"$'\n'* ]]
   [[ ${lines[0]}${lines[1]} != *$'\e['* ]] # no colour off a terminal

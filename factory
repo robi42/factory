@@ -220,6 +220,8 @@ attention() {
 
 # agent_status name -> the agent's state as Herdr reads it: working, blocked, idle, done
 agent_status() { h agent get "$1" | jq -r '.result.agent.agent_status'; }
+# agent_seen name -> the same, empty where Herdr shows no such agent, as after it was quit
+agent_seen() { herdr agent get "$1" 2>/dev/null | jq -r '.result.agent.agent_status // empty' 2>/dev/null; }
 agent_seq() { h agent get "$1" | jq -r '.result.agent.state_change_seq // 0'; } # Herdr's count of its state changes
 
 # wait_for name timeout_ms state... -> the state the agent reached, one of those given. Waits
@@ -458,8 +460,157 @@ start_agent() {
   die "start $name: pane $pane never became an available shell; look at it"
 }
 
-# ask name text: one turn of the agent (take_turn), recorded with the time it took
-ask() { timed_turn take_turn "$@"; }
+# ask name text [file]: one turn of the agent (take_turn), recorded with the time it took. A
+# turn an error of the agent's own cut off goes on once that has passed (cut_off, wait_out).
+# Given the file the turn is to write, the turn is over once that is complete, whatever cut off
+# the words after it.
+ask() {
+  local name=$1 text=$2 file=${3:-} try=0 last="" was=0 kind until
+  timed_turn take_turn "$name" "$text"
+  while cut_off "$name" "$file"; do
+    read -r kind until _ <<<"$AGENT_ERROR"
+    [[ $kind == "$last" ]] || try=0
+    ((until - was < 600)) || try=0 # the next limit, after the one waited for was reset
+    last=$kind was=$until try=$((try + 1))
+    if wait_out "$name" "$try"; then
+      timed_turn take_turn "$name" "An error cut your last turn off. It should be over now: go on where you stopped, and reply as asked."
+    else
+      timed_turn turn_ends "$name"
+    fi
+  done
+}
+
+# cut_off agent file: 0 when the agent's last turn ended in an error that passes with time, its
+# file, if it had one to write, not complete. Sets AGENT_ERROR, the turn's error as agent_error
+# words it, empty for a turn without one. An error of the account's stops the run, as only the
+# human can settle it; any other is told, and the run goes on as after any turn.
+cut_off() {
+  AGENT_ERROR=""
+  [[ -z $2 ]] || ! complete "$2" || return 1
+  AGENT_ERROR=$(agent_error "$1") || AGENT_ERROR=""
+  case ${AGENT_ERROR%% *} in
+    limit | outage) return 0 ;;
+    account)
+      toast "$TASK_ID needs you" "$1: $(error_text)" request
+      die "$1 cannot go on: sign in again (/login in its pane, or codex login and quit the Codex there) or set a model your account has, then rerun to take the task up again. Its error: $(error_text)"
+      ;;
+    other) warn "$1: its turn ended in an error: $(error_text)" ;;
+  esac
+  return 1
+}
+
+error_text() { printf '%s' "${AGENT_ERROR#* * }"; } # AGENT_ERROR in the agent's own words
+
+# complete file: a plan, or a review, is there with the line it is to end with, not as a first
+# draft or as notes without a verdict
+complete() {
+  if [[ $1 == */plan.md ]]; then says_protected "$1"; else verdict_of "$1" >/dev/null; fi
+}
+
+# wait_out agent try: the agent's error passes with time. Tell the human, of an outage only when
+# it lasts, and wait until the next try is due (next_try), 0, or until the agent works again
+# without one, 1: Claude Code goes on by itself once a limit is reset, and the human may have
+# prompted it. An agent quit meanwhile, as Codex is for a switch of accounts, ends the run: its
+# session went with it, and a rerun starts another and takes the step up anew.
+wait_out() {
+  local name=$1 kind until due t0 rc=0 gone=0 state
+  read -r kind until _ <<<"$AGENT_ERROR"
+  due=$(next_try "$2" "$until")
+  if [[ $kind$2 == limit1 || $kind$2 == outage3 ]]; then
+    attention "$name" "stopped on an error, and the run waits for it to pass: $(error_text)"
+  else
+    warn "$name stopped on an error: $(error_text)"
+  fi
+  log "$name: next try at $(printf '%(%R)T' "$due")"
+  t0=$(time_mark)
+  while (($(printf '%(%s)T' -1) < due)); do
+    sleep "$POLL_SECONDS"
+    state=$(agent_seen "$name") || state=""
+    if [[ -z $state ]]; then
+      gone=$((gone + 1)) # not at once: Herdr may only be slow to answer
+      ((gone < 3)) || die "$name was quit while the run waited for its error to pass; rerun to take the task up again, which starts it anew. The error: $(error_text)"
+    elif [[ $state == working || $state == blocked || -z $(agent_error "$name") ]]; then # or a turn since, over by now
+      log "$name works again"
+      rc=1
+      break
+    else
+      gone=0
+    fi
+  done
+  metric wait agent "${name##*-}" why "$kind" error "$(error_text)" secs "$(secs_since "$t0")"
+  return "$rc"
+}
+
+# next_try try reset -> when an agent is prompted again after an error, in seconds since 1970:
+# after a minute, then two, four, eight, and every fifteen. Where the error says when its limit
+# is reset, two to three minutes after that, for Claude Code to go on by itself first (seen
+# live: within 80 s), but within the hour: the limit may be raised, or the account switched,
+# before then.
+next_try() {
+  local now mins=15
+  now=$(printf '%(%s)T' -1)
+  if (($2 > now)); then
+    mins=$((($2 - now) / 60 + 3))
+    ((mins < 60)) || mins=60
+  elif (($1 < 5)); then
+    mins=$((2 ** ($1 - 1)))
+  fi
+  echo $((now + mins * 60))
+}
+
+# agent_error agent -> the error that ended the agent's last turn, read from its session's
+# transcript, "kind reset text" on one line, or nothing: the kind is limit (a usage limit),
+# outage (no network, an overloaded or failing service), account (no login, no such model) or
+# other, reset when the limit is, in seconds since 1970, or 0, and the text the agent's own.
+agent_error() {
+  local kind="" session=""
+  read -r kind session < <(agent_session "$1") || return 0
+  case $kind in
+    claude) claude_error "$session" ;;
+    codex) codex_error "$session" ;;
+  esac
+}
+
+# claude_error session: Claude Code writes such an error as the assistant's last message, with
+# its kind (code.claude.com/docs/en/hooks, StopFailure), and a usage limit's reset. The lines it
+# writes after that are few; a prompt since then means that the turn is another.
+claude_error() {
+  local file
+  file=$(claude_transcript "$1") || return 0
+  tail -n 100 "$file" | jq -Rrn '[inputs | fromjson? | select((.type == "user" or .type == "assistant") and (.isSidechain | not))] | last
+    | select(.isApiErrorMessage)
+    | ({rate_limit: "limit", server_error: "outage", authentication_failed: "account", oauth_org_not_allowed: "account",
+        account_on_hold: "account", billing_error: "account", cloud_credential_error: "account", model_not_found: "account"}[.error // ""] // "other") as $kind
+    | "\($kind) \(.quotaLimits.resetsAt // 0) \([.message.content[]?.text // empty] | join(" ") | gsub("\\s+"; " "))"'
+}
+
+# codex_error session: Codex records the error with the end of its turn (CodexErrorInfo in its
+# source), some kinds with an HTTP status, and a stream that broke off as other. Without a
+# network it waits by itself, its turn going on.
+codex_error() {
+  local file out
+  file=$(codex_transcript "$1") || return 0
+  out=$(grep -E '"type":"(task_started|task_complete)"' "$file" | tail -n 1 | jq -r '.payload.error // empty
+    | (.message // "" | gsub("\\s+"; " ")) as $text
+    | (.codex_error_info | if type == "object" then to_entries[0] else {key: (. // "other"), value: null} end) as $e
+    | ($e.value.http_status_code? // 0) as $http
+    | (if $e.key | test("_limit_exceeded$") then "limit"
+      elif ($e.key | IN("unauthorized", "model_not_found")) or ($http | IN(401, 402, 403)) then "account"
+      elif $http >= 400 and $http < 500 and $http != 408 and $http != 429 then "other"
+      elif $e.key | test("^(server_overloaded|internal_server_error|flex_unavailable|policy_capacity_unavailable|http_connection_failed|response_)") then "outage"
+      elif ($text | test("^(stream disconnected|request timed out)")) and ($text | contains("content_filter") | not) then "outage"
+      else "other" end) + " \($text)"') || return 0
+  [[ -n $out ]] || return 0
+  printf '%s %s %s\n' "${out%% *}" "$(codex_reset "$out")" "${out#* }"
+}
+
+# codex_reset text -> when the limit in Codex's text is reset, in seconds since 1970: "try again
+# at 2:52 PM." on the same day, else "at Nov 29th, 2026 12:29 AM."; 0 where date cannot read it
+codex_reset() {
+  local at
+  at=$(sed -nE 's/.* try again at (.*[0-9] [AP]M)\..*/\1/p' <<<"$1" | sed -E 's/([0-9])[a-z]{2},/\1,/')
+  { [[ -n $at ]] && date -d "$at" +%s 2>/dev/null; } || echo 0
+}
 
 # timed_turn fn name [args]: fn runs the rest of the agent's turn, recorded (turn) with the
 # time it took, and so far by a run that ends in it (run_end). Factory stats takes the time
@@ -475,7 +626,7 @@ timed_turn() {
 
 # take_turn name text: send a prompt and wait for the turn to settle, handing blocks to the human.
 take_turn() {
-  local name=$1 text=$2 out status stalls=0 seq
+  local name=$1 text=$2 out status stalls=0 seq since
   # a turn under way ends first, the agent's reply to the human or to a command typed in its
   # pane: herdr's wait does not track turns and could match that turn's end instead. When the
   # state cannot be read, h has said why; exit also ends a $(...) caller, where errexit is off.
@@ -484,12 +635,13 @@ take_turn() {
   while :; do
     await_answer "$name" # typed into a question dialog, the prompt's Enter would answer it
     seq=$(agent_seq "$name") || exit 1
+    since=$(jq -n now)
     if out=$(herdr agent prompt "$name" "$text" --wait --timeout 60000 2>&1); then
       break
     fi
     case $(herr_code "$out") in
       agent_prompt_stalled)
-        if prompt_landed "$name" "$seq"; then # it went in late: its turn is the answer
+        if prompt_landed "$name" "$seq" "$since"; then # its turn is the answer
           turn_ends "$name"
           return 0
         fi
@@ -513,11 +665,13 @@ take_turn() {
   return 0
 }
 
-# prompt_landed name seq: Herdr calls a submitted prompt stalled when the agent shows no new
-# state within 5 s, but a long prompt can take Codex longer to start its turn (seen live). A
-# state change since seq within 20 s says it went in after all; sent again, it would ask twice.
-prompt_landed() { poll 20 1 seq_moved "$1" "$2"; }
-seq_moved() { [[ $(agent_seq "$1") != "$2" ]]; } # name seq: Herdr counts a state change since seq
+# prompt_landed name seq since: Herdr calls a submitted prompt stalled when the agent shows no
+# new state within 5 s, but a long prompt can take Codex longer to start its turn (seen live),
+# and a turn that fails at once, as every one at a usage limit does within a second, can be
+# over before Herdr looks. A state change since seq, or a turn since then in the agent's own
+# session, within 20 s says it went in after all; sent again, it would ask twice.
+prompt_landed() { poll 20 1 went_in "$@"; }
+went_in() { [[ $(agent_seq "$1") != "$2" ]] || session_moved "$1" "$3"; }
 
 # turn_ends name: a prompt went in that herdr's wait did not see through: its turn ends, a
 # block goes to the human, and a question waits for its answer
@@ -639,12 +793,15 @@ unblock() {
 # missing or empty
 ask_for_file() {
   local name=$1 text=$2 file=$3
-  ask "$name" "$text"
+  ask "$name" "$text" "$file"
   [[ -s $file ]] && return 0
   warn "$name replied but $file is missing or empty; asking again"
-  ask "$name" "You replied, but $file is missing or empty. Write it now and reply as asked."
-  [[ -s $file ]] || die "$name never wrote $file; look at its pane, then rerun to take the task up again"
+  ask "$name" "You replied, but $file is missing or empty. Write it now and reply as asked." "$file"
+  [[ -s $file ]] || die "$name never wrote $file$(because_of); look at its pane, then rerun to take the task up again"
 }
+
+# because_of: the error the agent's last turn ended in, for a message, where there was one
+because_of() { [[ -z ${AGENT_ERROR:-} ]] || printf ' (its error: %s)' "$(error_text)"; }
 
 # launched_with agent args...: 0 when the process in the agent's pane runs with all these
 # arguments, 1 when it runs without them, 2 when Herdr shows no process to tell by
@@ -2817,7 +2974,7 @@ tool_version() {
 # and efforts, the approval mode, and the versions of Herdr, Claude Code and Codex it starts
 # on, as the panes' PATH is Factory's (write_env): those three move on several times within
 # one version of Factory, and what changed between two runs may be theirs. Its end is recorded
-# once (run_end), a die's too.
+# once (run_end), a die's too, with the error the last turn ended in, if one did.
 run_begins() {
   local commit=""
   if [[ $(git -C "$FACTORY_HOME" rev-parse --show-toplevel 2>/dev/null) == "$FACTORY_HOME" ]]; then
@@ -2828,7 +2985,7 @@ run_begins() {
     plan "$FACTORY_PLAN_MODEL $FACTORY_PLAN_EFFORT" build "$FACTORY_BUILD_MODEL $FACTORY_BUILD_EFFORT" \
     review "$FACTORY_REVIEW_MODEL $FACTORY_REVIEW_EFFORT" approval "$FACTORY_APPROVAL" \
     herdr "$(tool_version herdr)" claude "$(tool_version claude)" codex "$(tool_version codex)"
-  trap 'run_end failed' EXIT
+  trap 'run_end failed ${AGENT_ERROR:+why "$(error_text)"}' EXIT
 }
 
 # run_end outcome [key value]...: the run's end, recorded once (end), with the step it ended
@@ -2855,8 +3012,7 @@ run_end() {
 # the run goes on.
 agent_tokens() {
   local kind="" session="" counts="" input cached output
-  read -r kind session < <(herdr agent get "$1" 2>/dev/null \
-    | jq -r '.result.agent.agent_session | "\(.agent // "-") \(.value // "")"' 2>/dev/null) || kind=""
+  read -r kind session < <(agent_session "$1") || kind=""
   case $kind in
     claude) counts=$(claude_tokens "$session") || counts="" ;;
     codex) counts=$(codex_tokens "$session") || counts="" ;;
@@ -2867,6 +3023,31 @@ agent_tokens() {
   fi
   read -r input cached output <<<"$counts"
   metric tokens agent "${1##*-}" session "$session" in "$input" cached "$cached" out "$output"
+}
+
+# agent_session agent -> "claude" or "codex" and the id of its session there, as Herdr knows them
+agent_session() {
+  herdr agent get "$1" 2>/dev/null | jq -r '.result.agent.agent_session | "\(.agent // "-") \(.value // "")"' 2>/dev/null
+}
+
+# claude_transcript, codex_transcript session -> the file the session is kept in; 1 when none is
+claude_transcript() { [[ -n $1 ]] && compgen -G "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/*/$1.jsonl" | sed -n 1p | grep .; }
+codex_transcript() { [[ -n $1 ]] && compgen -G "${CODEX_HOME:-$HOME/.codex}/sessions/*/*/*/rollout-*-$1.jsonl" | sed -n 1p | grep .; }
+
+# session_moved agent since: 0 when a turn began or ended in the agent's session after that, in
+# seconds since 1970, with a fraction: the turn before may have ended in the same second
+session_moved() {
+  local kind="" session="" file=""
+  read -r kind session < <(agent_session "$1") || return 1
+  case $kind in
+    claude) file=$(claude_transcript "$session") || return 1 ;;
+    codex) file=$(codex_transcript "$session") || return 1 ;;
+    *) return 1 ;;
+  esac
+  tail -n 100 "$file" | jq -Rne --argjson since "$2" '[inputs | fromjson?
+    | select(((.type == "user" or .type == "assistant") and (.isSidechain | not)) or (.payload.type? | IN("task_started", "task_complete")))
+    | .timestamp | capture("^(?<at>[^.Z]+)(?<ms>\\.[0-9]+)?Z$") | (.at + "Z" | fromdateiso8601) + ("0" + (.ms // "") | tonumber)]
+    | (last // 0) > $since' >/dev/null
 }
 
 # claude_tokens session -> "input cached output" of a Claude Code session and its subagents',
@@ -2887,13 +3068,11 @@ claude_tokens() {
 # codex_tokens session -> "input cached output" of a Codex session, the total its last count
 # gives, nothing without a transcript. Its input includes the cached.
 codex_tokens() {
-  local files
-  [[ -n $1 ]] || return 0
-  mapfile -t files < <(compgen -G "${CODEX_HOME:-$HOME/.codex}/sessions/*/*/*/rollout-*-$1.jsonl")
-  ((${#files[@]})) || return 0
+  local file
+  file=$(codex_transcript "$1") || return 0
   jq -rn '[inputs | select(.type == "event_msg" and .payload.type == "token_count")
     | .payload.info.total_token_usage // empty] | last // empty
-    | "\(.input_tokens) \(.cached_input_tokens) \(.output_tokens)"' "${files[@]}"
+    | "\(.input_tokens) \(.cached_input_tokens) \(.output_tokens)"' "$file"
 }
 
 # -------------------------------------------------------------- pipeline ----
@@ -2901,8 +3080,8 @@ codex_tokens() {
 #   BRANCH MEMORY and PLAN_AGENT BUILD_AGENT REVIEW_AGENT; open_task_workspace sets WS WT
 #   BUILD_PANE; launch_args sets AGENT_ARGS; plan_round sets PLAN_VERDICT; build_phase (run_task
 #   on resume) sets ROUND VERDICT STALLED; guard_check sets GUARD_FAILED; task_head sets
-#   HEAD_SHA; raise_pr sets PR_URL; HUMAN_NOTE, COPILOT_NOTE and STEP pass between the human
-#   gates, the Copilot loop and on_interrupt.
+#   HEAD_SHA; ask sets AGENT_ERROR; raise_pr sets PR_URL; HUMAN_NOTE, COPILOT_NOTE and STEP
+#   pass between the human gates, the Copilot loop and on_interrupt.
 
 # task_context repo: from TASK_ID and TASK_TITLE, derive TASK_REPO TASK_STATE GATE BASE BRANCH
 # and the agent names. The base is the branch the checkout is on as the task starts; a rerun
@@ -3192,11 +3371,11 @@ hands_off() {
     || die "$who's turn committed or checked out in $WT, from $head to $(head_of "$WT"): $doing must not. Look at what it did, put HEAD back, and rerun"
 }
 
-# planner_turn planner-agent prompt: one turn of the planner, which leaves the code and HEAD
-# alone (hands_off)
+# planner_turn planner-agent prompt [file]: one turn of the planner, with the file it is to
+# write, if any (ask), which leaves the code and HEAD alone (hands_off)
 planner_turn() {
   show_decisions "$WT/$RUN_DIR"
-  hands_off "$1" "the planner" planning ask "$1" "$2"
+  hands_off "$1" "the planner" planning ask "$@"
 }
 
 # review_turn agent prompt file: one turn of a reviewer, of the plan or the build, which
@@ -3210,11 +3389,11 @@ review_turn() { hands_off "$1" "$1" "a review" ask_for_file "$1" "$2" "$3"; }
 # nudge to plan with stated assumptions.
 write_plan() {
   local file="$WT/$RUN_DIR/plan.md"
-  planner_turn "$1" "$(plan_prompt)"
+  planner_turn "$1" "$(plan_prompt)" "$file"
   [[ ! -s $file ]] || return 0
   warn "$1 replied but wrote no $RUN_DIR/plan.md; asking again"
-  planner_turn "$1" "You replied, but $RUN_DIR/plan.md does not exist. Do not ask the human again: decide what is still open with stated assumptions, which the human sees when approving the plan, then write the plan and reply with its content."
-  [[ -s $file ]] || die "$1 never wrote $RUN_DIR/plan.md; look at its pane, then rerun to take the task up again"
+  planner_turn "$1" "You replied, but $RUN_DIR/plan.md does not exist. Do not ask the human again: decide what is still open with stated assumptions, which the human sees when approving the plan, then write the plan and reply with its content." "$file"
+  [[ -s $file ]] || die "$1 never wrote $RUN_DIR/plan.md$(because_of); look at its pane, then rerun to take the task up again"
 }
 
 # plan_round round: Codex and the builder review the plan, and the planner revises it once when
@@ -3384,14 +3563,15 @@ build_phase() {
   ((ROUND <= limit)) || ROUND=$limit # the loop ends one past the last round, but where it stalled
 }
 
-# finish_task repo: memories, then close the bead (with PR and Copilot review) or hand over. A
+# finish_task repo: memories, then close the bead (with PR and Copilot review) or hand over. The
+# turn for the memories is one the task can do without: an error in it is not waited out. A
 # build that stalled hands over at once: a turn after its last check could still commit what
 # the hand-over says is missing (seen live), and the memories come when the task is taken up again.
 finish_task() {
   local repo=$1 next="merge $BRANCH" copilot="" violations left out
   local summary="branch $BRANCH, worktree $WT, herdr workspace $WS, rounds used: $ROUND, verdict: ${VERDICT:-none}${STALLED:+; $STALLED}"
   PR_URL=""
-  [[ -n ${STALLED:-} ]] || ask "$BUILD_AGENT" "$(memory_prompt)"
+  [[ -n ${STALLED:-} ]] || timed_turn take_turn "$BUILD_AGENT" "$(memory_prompt)"
   # a run of factory next or queue, repeated, would take up the next task instead
   if [[ $VERDICT != APPROVE ]]; then
     hand_over "$repo" "$summary; factory run [flags] $repo $TASK_ID takes the task up again"
@@ -3700,6 +3880,8 @@ def line($w; $left; $colours): . as $r
   "",
   ("PLAN, BUILD: rounds · GATE, GUARD: failures · REVISE: the reviewers' objections · NOTES: yours" | grey),
   ("AGENTS, GATING, YOU: the time they took · TOKENS: what the agents read/wrote" | grey),
+  ([$events[] | select(.event == "wait")] | group_by(.agent) | select(length > 0)
+    | "", "\("waited out, limits and outages:" | bold) \(map("\(.[0].agent) \(map(.secs) | add | dur) (\(length)×)") | join(", "))"),
   ([$events[] | select(.event == "guard" and .ok == 0) | .failed | tostring | splits(" ")]
     | group_by(.) | sort_by(length) | reverse | select(length > 0)
     | "", "\("guardrails that failed:" | bold) \(map("\(.[0]) \(length)") | join(", "))"),

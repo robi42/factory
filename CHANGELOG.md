@@ -48,6 +48,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   description has more than 65,536 characters, the whole plan went into it, and the run
   failed with the branch pushed and no pull request. Of such a plan the first lines go in
   now, as many as fit, and the heading says where all of it is.
+- A usage limit, a broken connection or a failing service failed the run. The agent's turn
+  ended in that error, Factory asked once more at once, and gave up naming only the file that
+  was missing; a builder so cut off had its half-done work sent to the gate. Factory now
+  reads the error from the agent's session, tells you, waits, and has the agent go on where it
+  stopped, once the limit is reset or every few minutes until it works. A lost login, or a
+  model the account lacks, stops the run by name. `factory stats` says how long the waits took.
 - Claude Code 2.1.355 draws its question dialogs anew, and Factory no longer knew its own
   approval by them. Answered in Factory's terminal or with `fy approve`, the dialog stayed
   open in the agent's pane, and the run later waited there for you once more; a rerun took

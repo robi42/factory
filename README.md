@@ -329,9 +329,9 @@ skips the gate on that commit; remove the file to have the gate run again. `fy c
 removes the directory with the task. Beside the tasks' state, `events.jsonl` keeps what
 the runs of the repo's tasks did, a JSON line an event: the runs, each with the agents'
 models and the versions of Factory, Herdr, Claude Code and Codex it started on, the
-agents' turns, the gate, the guardrails, the reviewers' verdicts and your answers, with
-the time each took and the tokens the agents used. `fy clean` leaves it, and `fy stats`
-sums it up.
+agents' turns, the limits and outages they waited out, the gate, the guardrails, the
+reviewers' verdicts and your answers, with the time each took and the tokens the agents
+used. `fy clean` leaves it, and `fy stats` sums it up.
 
 ### Stats
 
@@ -340,12 +340,13 @@ version, its plan and build rounds, how often the gate and the guardrails failed
 reviewers' objections, your notes, the time the agents, the gate and you took while the
 machine was awake, and the tokens the agents read and wrote. Under the same columns come
 the means per finished task for each Factory version, each naming how many tasks it counts
-and how many of them were done; then the guardrails that failed, by check; and your latest
-notes, each on one line, cut to fit the terminal. What goes wrong again and again shows
-there, to be turned into a guardrail, a check in the gate, or a memory. The means hint at
-whether a change to Factory, its prompts or its models helped, but each version's are of
-other tasks. To see what a change did, run one task again from the same base, in a copy of
-the repo without the memories its first run left, and compare the two rows.
+and how many of them were done; then how long limits and outages held the agents up; the
+guardrails that failed, by check; and your latest notes, each on one line, cut to fit the
+terminal. What goes wrong again and again shows there, to be turned into a guardrail, a
+check in the gate, or a memory. The means hint at whether a change to Factory, its prompts
+or its models helped, but each version's are of other tasks. To see what a change did, run
+one task again from the same base, in a copy of the repo without the memories its first
+run left, and compare the two rows.
 
 ## How it drives the agents
 
@@ -388,6 +389,14 @@ gets a Ctrl-C and a retry; a block it does not recognise becomes a toast, and lo
 print a heartbeat every five minutes so a thirty-minute gate is visibly a wait, not a hang.
 An agent still working, or waiting for your answer, after an hour gets you a toast and more
 time; only a turn that has stalled by then fails the run.
+
+A usage limit, a broken connection or a failing service ends an agent's turn, but not the
+run: Factory reads the error from the agent's session, tells you, and has the agent go on
+where it stopped once the limit is reset, or after a minute and then less and less often
+until it works. An agent that has gone on meanwhile, by itself, as Claude Code does after a
+limit, or because you prompted it, is not prompted again. One you quit, as Codex needs for a
+switch of accounts, ends the run, and a rerun starts it anew. A lost login, or a model your
+account lacks, stops the run by name: waiting would not help.
 
 ## The gate
 
