@@ -352,7 +352,7 @@ There is no daemon and no protocol: one foreground Bash process per task talks t
 over its socket CLI. It creates the worktree workspace and panes, starts `claude` and
 `codex` in them, sends each prompt with `herdr agent prompt`, and waits on Herdr's agent
 lifecycle (`working`, `idle`, `blocked`). It reads an agent's screen only for dialogs: the
-startup dialogs it clears, and Claude Code's question dialogs, which older Herdr detection
+startup dialogs it clears, and Claude Code's question dialogs, which Herdr's detection
 rules can take for an idle agent, so that it neither types into one nor counts it as the
 end of a turn. It also waits for the prompt box of an agent it restarted, which Herdr
 reports ready while its session still loads. Handoffs between roles are files in the

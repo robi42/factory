@@ -528,25 +528,29 @@ turn_ends() {
   await_answer "$1"
 }
 
-# QUESTION_SCREEN: a Claude Code question dialog: a question's footer, whose first hint survives
-# a wrap in a narrow pane, the review step of several questions, which has none, or the note of
-# the transcript view (ctrl+o) that a dialog waits under it
-QUESTION_SCREEN='Enter to select · |Ready to submit your answers[?]|dialog waiting · '
+# QUESTION_SCREEN: a line of a Claude Code question dialog. As 2.1.355 draws it: the head line,
+# "Ask" with the question's header or with a tab for each of several, or the footer's first
+# hint, for a pane too short to show the head. In a narrow pane the footer has just "esc to
+# cancel", which the trust dialog's has too. As drawn before: the footer, whose first hint
+# survives a wrap in a narrow pane, or the review step of several questions, which has none. In
+# both: the note of the transcript view (ctrl+o) that a dialog waits under it.
+QUESTION_SCREEN='^ *Ask( ·|  )|↑/↓ to navigate · |Enter to select · |Ready to submit your answers[?]|dialog waiting · '
 
-# question_on_screen: an agent's screen (on stdin) ends in a question dialog, a question's
-# footer or the review step, not in Claude Code's prompt box, empty or with a draft. The dialog
-# takes the box's place: the agent's own text quoting one sits above the box, and the dialog's
-# ❯ marks a numbered option. An editor opened from the dialog shows neither.
+# question_on_screen: an agent's screen (on stdin) ends in a question dialog, not in Claude
+# Code's prompt box, empty or with a draft. The dialog takes the box's place: the agent's own
+# text quoting one sits above the box, and the dialog's ❯ marks a numbered option or, spaced as
+# those are, the button below them. An editor opened from the dialog shows neither.
 question_on_screen() {
   Q=$QUESTION_SCREEN awk '$0 ~ ENVIRON["Q"] {last = "question"; next}
-    /^[[:space:]]*❯/ && !/^[[:space:]]*❯[[:space:]]*[0-9]+\./ {last = "prompt"} END {exit last != "question"}'
+    /^[[:space:]]*❯/ && !/^[[:space:]]*❯([[:space:]]*[0-9]+\.|  +(Submit|Next)[[:space:]]*$)/ {last = "prompt"}
+    END {exit last != "question"}'
 }
 
 # asking name: the agent waits for the human's answer in a question dialog. Herdr's detection
 # rules before 2026.10.11.1 could read such an agent as idle (in Factory's panes Claude Code
 # draws a rule with the session's name below the dialog's footer, and they looked for the
 # footer below the last rule); 2026.10.11.1 reads it as blocked while nothing but that rule
-# follows the footer. A Herdr that fetches no rules keeps its older ones, so Factory looks
+# follows the footer, but does not know the footer of Claude Code 2.1.355. So Factory looks
 # itself. The mark the dialog's hook left names the tool call: the question is open from the
 # call in the session's transcript until the call's result there, which an answer, Esc and
 # Chat about this all write, whatever the screen shows meanwhile (an editor, the transcript
@@ -586,7 +590,7 @@ asking_mark() {
 gate_dialog_shown() {
   local txt
   txt=$(screen_of "$1") || return 1
-  grep -qE "☐ fy ${2:-(plan|build)}\b" <<<"$txt"
+  grep -qE "(☐|Ask ·) fy ${2:-(plan|build)}\b" <<<"$txt" # as drawn before Claude Code 2.1.355, and by it
 }
 
 # await_answer name: while the agent asks the human in a question dialog, say so, wait until it
@@ -613,9 +617,9 @@ await_answer() {
 
 # unblock name: a blocked agent gets the dialog settler first; an unknown dialog, or a question
 # the agent asks the human, goes to the human, each time it asks. Returns once the agent is
-# idle or done. Herdr's detection rules 2026.10.11.1 read a question dialog as blocked, so
-# the agent's own questions come here rather than to await_answer; as there, the wait for the
-# human is theirs in factory stats (question), and so is one for any other dialog.
+# idle or done. Where Herdr's detection rules read a question dialog as blocked (asking), the
+# agent's own questions come here rather than to await_answer; as there, the wait for the human
+# is theirs in factory stats (question), and so is one for any other dialog.
 unblock() {
   local name=$1 status t0
   settle_dialogs "$name" quiet

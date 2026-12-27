@@ -906,16 +906,24 @@ P
   [[ $output == *$'\033[1;32ma\033[0m\033[1;32mp\033[0m\033[1;33mr\033[0m\033[1;31mb\033[0m'* ]]
 }
 
-@test "gate_dialog_shown: a dialog on the screen counts, however herdr writes the screen" {
-  herdr() { # the dialog's chip first, the rest after a moment, when a grep -q on the pipe has gone
-    printf ' ☐ fy plan\nApprove the plan for toy-1?\n'
+@test "gate_dialog_shown: a dialog on the screen counts, however herdr writes the screen, in both of Claude Code's looks" {
+  local head
+  herdr() { # the dialog's head line first, the rest after a moment, when a grep -q on the pipe has gone
+    printf '%s\nApprove the plan for toy-1?\n' "$head"
     sleep 0.2
     printf 'Enter to select · ↑/↓ to navigate · Esc to cancel\n'
   }
-  gate_dialog_shown planner plan
-  gate_dialog_shown planner
-  run gate_dialog_shown planner build
-  [ "$status" -eq 1 ]
+  for head in ' ☐ fy plan' '  Ask · fy plan'; do
+    gate_dialog_shown planner plan
+    gate_dialog_shown planner
+    run gate_dialog_shown planner build
+    [ "$status" -eq 1 ]
+  done
+  # neither an agent's own question nor the prompt that has it show the dialog
+  for head in '  Ask · Plan' '  question, header "fy plan", text "Approve the plan'; do
+    run gate_dialog_shown planner
+    [ "$status" -eq 1 ]
+  done
   herdr() { return 1; } # no screen to read
   run gate_dialog_shown planner plan
   [ "$status" -eq 1 ]
@@ -3426,12 +3434,23 @@ JSON
   asking t-plan
   printf 'Review your answers\nReady to submit your answers?\n❯ 1. Submit answers\n  2. Cancel\n' >"$TMP/screen"
   asking t-plan
+  # as Claude Code 2.1.355 draws them: in a narrow pane, whose footer is a startup dialog's; on
+  # the button of a question with several answers; and in a pane too short for the head line
+  printf '────\n  Ask · Fmt\n  Which?\n  ❯ 1. CSV\n    2. Type something else\n  esc to cancel\n── plan ─\n' >"$TMP/screen"
+  asking t-plan
+  printf '────\n  Ask  Fmt   Name   Submit\n  Which?\n    1. [✔] CSV\n  ❯    Next\n  enter to confirm · esc to\n  cancel\n── plan ─\n' >"$TMP/screen"
+  asking t-plan
+  printf '  Which?\n  ❯ 1. CSV\n ↑ 2 more lines · +4 more options\n  ↑/↓ to navigate · enter to select · esc to cancel\n── plan ─\n' >"$TMP/screen"
+  asking t-plan
   # the agent's own text quoting a footer or the review step, above its prompt box, asks
   # nothing, with a status line below the box or not, and a draft typed in it or not
   printf 'It reads Enter to select · ↑/↓ to navigate\n\n✻ Done\n────\n❯ \n────\n  Opus 5.5\n  ⏵⏵ auto mode on\n' >"$TMP/screen"
   run asking t-plan
   [ "$status" -eq 1 ]
   printf '● Then: Ready to submit your answers?\n\n✻ Worked for 5s · done 9:41 PM\n── plan ─\n❯ 2 more\n──\n  ⏵⏵ auto mode on\n' >"$TMP/screen"
+  run asking t-plan
+  [ "$status" -eq 1 ]
+  printf '● It draws this:\n\n  Ask · Fmt\n  ↑/↓ to navigate · enter to select\n\n✻ Done\n── plan ─\n❯ Next\n──\n  ⏵⏵ auto mode on\n' >"$TMP/screen"
   run asking t-plan
   [ "$status" -eq 1 ]
   # the reviewer, Codex, asks in no such dialog, whatever its screen quotes
@@ -3853,23 +3872,43 @@ EOF
 }
 
 @test "settle_dialogs: a question to the human is left alone, even with an option that reads like a startup dialog" {
+  local screen
   fake_task
   : >"$TMP/keys"
   herdr() {
     case "$*" in
-      "agent read"*) printf ' ☐ Risk\nGo on?\n❯ 1. Yes, I accept the risk\n  2. No\nEnter to select · ↑/↓ to navigate · Esc to cancel\n' ;;
+      "agent read"*) printf '%s\n' "$screen" ;;
       "agent send-keys"*) printf '%s\n' "$*" >>"$TMP/keys" ;;
       "agent get"*) printf '{"result":{"agent":{"agent_status":"blocked"}}}' ;;
       "agent wait"*) printf '{"result":{"agent":{"agent_status":"done"}}}' ;;
     esac
   }
   sleep() { :; }
-  run settle_dialogs t-plan quiet
-  [ "$status" -eq 0 ]
+  # as Claude Code drew it before 2.1.355, and since, in a narrow pane
+  for screen in $' ☐ Risk\nGo on?\n❯ 1. Yes, I accept the risk\n  2. No\nEnter to select · ↑/↓ to navigate · Esc to cancel' \
+    $'────\n  Ask · Risk\n  Go on?\n  ❯ 1. Yes, I accept the risk\n    2. No\n  esc to cancel'; do
+    run settle_dialogs t-plan quiet
+    [ "$status" -eq 0 ]
+    run settle_dialogs t-plan
+    [ "$status" -eq 0 ]
+    [[ $output == *"t-plan is blocked on a dialog Factory could not clear; answer it in its pane"* ]]
+    [ ! -s "$TMP/keys" ]
+  done
+}
+
+@test "settle_dialogs: Claude Code's folder trust dialog gets its second option, though its footer is a question's" {
+  : >"$TMP/keys"
+  herdr() { # it goes with the Enter
+    case "$*" in
+      "agent read"*) grep -q ' enter$' "$TMP/keys" || printf '────\n Trust this folder?\n /tmp/toy\n ❯ No, exit\n   Yes, I trust this folder\n enter to confirm · esc to cancel\n' ;;
+      "agent send-keys"*) printf '%s\n' "$*" >>"$TMP/keys" ;;
+      "agent get"*) printf '{"result":{"agent":{"agent_status":"idle"}}}' ;;
+    esac
+  }
+  sleep() { :; }
   run settle_dialogs t-plan
   [ "$status" -eq 0 ]
-  [[ $output == *"t-plan is blocked on a dialog Factory could not clear; answer it in its pane"* ]]
-  [ ! -s "$TMP/keys" ]
+  [ "$(<"$TMP/keys")" = $'agent send-keys t-plan down\nagent send-keys t-plan enter' ]
 }
 
 @test "settle_dialogs: Codex resuming a session another Codex still holds retries with r until it opens" {

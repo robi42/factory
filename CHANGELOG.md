@@ -40,6 +40,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   description has more than 65,536 characters, the whole plan went into it, and the run
   failed with the branch pushed and no pull request. Of such a plan the first lines go in
   now, as many as fit, and the heading says where all of it is.
+- Claude Code 2.1.355 draws its question dialogs anew, and Factory no longer knew its own
+  approval by them. Answered in Factory's terminal or with `fy approve`, the dialog stayed
+  open in the agent's pane, and the run later waited there for you once more; a rerun took
+  an open one for a question of the agent's. Factory knows both looks now.
 - An answer to an agent's question could be taken for the end of its turn: Herdr reads the
   agent as idle for a moment after it. One task was handed over for a missing commit that the
   builder made four seconds later. Factory now gives the agent that moment.
