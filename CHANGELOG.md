@@ -15,6 +15,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   Factory's terminal. The last revision of a plan whose rounds were used up went to you
   unreviewed, and only a note could have it reviewed. The dialog now says how the last round
   went and whether the plan changed since; only Factory's terminal did.
+- How a change looks, moves or responds, which no test judges, was yours to find out at the
+  build's approval, and to send back. The plan for such a change now asks for pictures or
+  timings of the result: the builder saves them to `look/` in the run dir, both reviewers
+  look at them, and Factory lists them at your approval, those older than the last commit
+  marked.
 
 ### Changed
 

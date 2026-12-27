@@ -2328,6 +2328,47 @@ IN
   [ "$(verdict_of "$TMP/review.md")" = REVISE ]
 }
 
+@test "a build to look at: the pictures and timings the builder saved go to both reviewers and to the human, those made before the last commit marked" {
+  make_repo
+  fake_task
+  WT=$REPO BRANCH=work BASE=main TASK_DESC="" GATE=true MEMORY=""
+  measured_base() { printf main; }
+  local run="$REPO/$RUN_DIR"
+  mkdir -p "$run"
+  # planned for what no test judges, and saved where Factory looks for it
+  [[ $(plan_prompt) == *"If the task changes how something looks, moves or responds on a screen"*"saves pictures or timings of it, run on test data"* ]]
+  [[ $(build_prompt) == *"Where the plan asks for pictures or timings of the result, save them to .factory/run/look/ once you have committed"* ]]
+  # none saved: nobody is told of any
+  [[ $(review_prompt 1) != *"look/"* ]]
+  [[ $(planner_build_review_prompt 1) != *"look/"* ]]
+  run show_for_approval build "$run"
+  [ "$status" -eq 0 ]
+  [[ $output == *"build for toy-1 on work"* ]]
+  [[ $output != *"to look at"* ]]
+  mkdir -p "$run/look/dark"
+  printf 'png' >"$run/look/dark/a window.png"
+  printf '12 ms a frame\n' >"$run/look/scroll.txt"
+  touch -t 202001010000 "$run/look/scroll.txt"
+  [ "$(looks "$run")" = $'dark/a window.png\nscroll.txt (made before the last commit)' ]
+  local told="Look at what the builder saved of the result in .factory/run/look/ as well: dark/a window.png, scroll.txt (made before the last commit). Does it look, move and respond as the task asks?"
+  [[ $(review_prompt 1) == *"$told"* ]]
+  [[ $(planner_build_review_prompt 1) == *"$told"* ]]
+  run show_for_approval build "$run"
+  [ "$status" -eq 0 ]
+  [[ $output == *"what the builder saved of the result to look at, in $run/look:"$'\n\n    dark/a window.png\n    scroll.txt (made before the last commit)\n'*"pprove"* ]]
+  # the dialog in the builder's pane says where they are
+  herdr() { printf '%s\n' "$*" >>"$TMP/herdr.log"; }
+  gate_dialog_shown() { return 1; }
+  asking() { return 1; }
+  printf '{}' >"$run/hooks-build.json"
+  show_dialog build builder "$run"
+  grep -qF "header \"fy build\", text \"Pictures or timings of the result are in $run/look. Approve the build for toy-1, or type a note" "$TMP/herdr.log"
+  rm -r "$run/look"
+  : >"$TMP/herdr.log"
+  show_dialog build builder "$run"
+  grep -qF 'text "Approve the build for toy-1, or type a note' "$TMP/herdr.log"
+}
+
 @test "prompts: the plan ends saying which protected paths the build changes, which it may once the human allows them" {
   fake_task
   WT=$TMP
@@ -2410,12 +2451,16 @@ IN
     printf 'review %s at %s\n' "${3##*/}" "$(resume_point)"
     printf 'VERDICT: %s\n' "$(sed -n "$(wc -c <"$TMP/n")p" "$TMP/verdicts")" >"$3"
   }
-  # a new plan is marked for round 1 before its review, for round 2 once revised
+  # a new plan is marked for round 1 before its review, for round 2 once revised; what the
+  # build of an earlier one left to look at goes
+  mkdir -p "$run/look"
+  : >"$run/look/old.png"
   : >"$TMP/n"
   printf '%s\n' REVISE APPROVE APPROVE APPROVE >"$TMP/verdicts"
   run plan_phase "$TMP"
   [ "$status" -eq 0 ]
   [[ $output == *"planning"*"planned"*"review plan-review-1.md at written 1"*"revised at written 1"*"review plan-review-2.md at written 2"*"to the human, at reviewed" ]]
+  [ ! -e "$run/look" ]
   # a rerun at round 2: the plan and round 1's reviews stay, and nobody plans
   rm "$run/plan-review-2.md" "$run/plan-review-2-build.md"
   : >"$TMP/n"

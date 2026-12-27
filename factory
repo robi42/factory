@@ -2170,6 +2170,7 @@ Task $TASK_ID: $TASK_TITLE
 $TASK_DESC
 
 You are the planner. Explore this repo, then write a short, specific implementation plan to $RUN_DIR/plan.md: the design in a few lines (which parts change, their responsibilities and interfaces, as simple as the task allows), which files change and how, and how to verify. The gate that must pass is: $GATE
+If the task changes how something looks, moves or responds on a screen, which no test judges, plan how the builder shows the result: a small script in this repo that saves pictures or timings of it, run on test data, added with the task where there is none.
 End the plan with one line, Protected paths: none, or Protected paths: and the paths the build must change, comma-separated and nothing else; once the human allows protected paths at approval, the build may change those and no others. Protected are these git pathspecs: $(protected_globs "$WT" | tr '\n' ' ')
 Do not write the code itself and do not change any file outside $RUN_DIR/; Factory checks.
 If the task is ambiguous in a way that would change the design, ask the human first with your AskUserQuestion tool (up to four questions, with options where they help); prefer a plan with stated assumptions when the ambiguity is minor.$([[ ! -s $TASK_STATE/decisions.md ]] || printf ' The human'"'"'s answers and decisions on this task so far are in %s; read them before asking again.' "$RUN_DIR/decisions.md")$(approval_rule plan)
@@ -2186,7 +2187,8 @@ Task $TASK_ID: $TASK_TITLE
 
 Re-read $RUN_DIR/plan.md now; it is final and may have changed since you checked it. Implement it on this branch ($BRANCH) in this worktree. Run the gate until it passes: $GATE
 Commit when done; do not push, and do not rebase onto or merge $BASE: Factory brings the branch up to date itself. Factory tracks and closes bead $TASK_ID. Files under $RUN_DIR/ are ignored by git. $(protected_rule)
-No skipped tests, suppressions or swallowed errors; fix things properly.$(approval_rule build)$([[ ${1:-} != resume ]] || printf '\nPart of it may already be implemented or committed on this branch from an earlier run; check the branch and continue from there.')
+No skipped tests, suppressions or swallowed errors; fix things properly.
+Where the plan asks for pictures or timings of the result, save them to $RUN_DIR/look/ once you have committed, look at them yourself, and save them again after every later change.$(approval_rule build)$([[ ${1:-} != resume ]] || printf '\nPart of it may already be implemented or committed on this branch from an earlier run; check the branch and continue from there.')
 $MEMORY
 Reply with just DONE when finished.
 P
@@ -2250,7 +2252,7 @@ review_prompt() {
 Review task $TASK_ID: $TASK_TITLE
 The plan is in $RUN_DIR/plan.md. The changes: git diff $(measured_base)...HEAD
 Factory ran the gate on this commit and it passed; its log is $RUN_DIR/gate-$1.log. Do not run it again.
-Look for bugs, missed requirements, shortcuts (skipped tests, suppressions, swallowed errors), security problems (unsafe input handling, injection, secrets, unsafe defaults), and design problems worth fixing now: tangled responsibilities, needless coupling or abstraction, duplicated logic. Be concrete and brief.$(build_recheck "$1" "" "${2:-}")
+Look for bugs, missed requirements, shortcuts (skipped tests, suppressions, swallowed errors), security problems (unsafe input handling, injection, secrets, unsafe defaults), and design problems worth fixing now: tangled responsibilities, needless coupling or abstraction, duplicated logic. Be concrete and brief.$(look_rule)$(build_recheck "$1" "" "${2:-}")
 Change no file in the worktree outside $RUN_DIR/, an ignored one included; Factory checks.
 Write the review to $RUN_DIR/review-$1.md and end that file with two lines: CODE REVIEW round $1, then VERDICT: APPROVE or VERDICT: REVISE
 Once the file is written, reply with its content as Markdown, not in a code block.
@@ -2314,6 +2316,13 @@ build_recheck() {
   return 0
 }
 
+# look_rule: for the build's reviewers, the pictures and timings the builder saved, if any
+look_rule() {
+  local made
+  made=$(looks "$WT/$RUN_DIR" | listed)
+  [[ $made == none ]] || printf '\nLook at what the builder saved of the result in %s as well: %s. Does it look, move and respond as the task asks?' "$RUN_DIR/look/" "$made"
+}
+
 # plan_note_prompt note
 plan_note_prompt() {
   cat <<P
@@ -2349,7 +2358,7 @@ planner_build_review_prompt() {
   cat <<P
 The build for task $TASK_ID is done. Check the changes against your plan in $RUN_DIR/plan.md: git diff $(measured_base)...HEAD
 Factory ran the gate on this commit and it passed; its log is $RUN_DIR/gate-$1.log. Do not run it again.
-Did it deliver the task, nothing more, and is it verified? Is the design as simple and well-separated as the task allows? Note real gaps only.$(build_recheck "$1" -plan "${2:-}")
+Did it deliver the task, nothing more, and is it verified? Is the design as simple and well-separated as the task allows? Note real gaps only.$(look_rule)$(build_recheck "$1" -plan "${2:-}")
 Change no file in the worktree outside $RUN_DIR/, an ignored one included; Factory checks.
 Write your notes to $RUN_DIR/review-$1-plan.md and end that file with two lines: CODE REVIEW round $1, then VERDICT: APPROVE or VERDICT: REVISE
 Once the file is written, reply with its content as Markdown, not in a code block.
@@ -2394,10 +2403,11 @@ Commit; do not push. Reply with the content of copilot-$1-response.md if you wro
 P
 }
 
-# gate_dialog_prompt role [paths [verdicts]]: the approval dialog the agent is to show. Its header tells the
-# hook Factory's dialog from the agent's own questions, and its labels are the hook's choices;
-# the plan's waiver names in its description the paths it allows, the ones the plan names, and
-# its question begins with how the last review of the plan went (plan_verdicts).
+# gate_dialog_prompt role [paths [said]]: the approval dialog the agent is to show. Its header
+# tells the hook Factory's dialog from the agent's own questions, and its labels are the hook's
+# choices; the plan's waiver names in its description the paths it allows, the ones the plan
+# names. The question begins with what Factory has to say: how the plan's last review went
+# (plan_verdicts), or where the pictures of the build are.
 gate_dialog_prompt() {
   local options='"Approve" and "Abort"'
   [[ $1 == build ]] || options="\"Approve\", \"Approve, allow protected paths\" (described as \"Allows the protected paths the plan names: ${2:-none}\"), \"Another review round\" (described as \"Both reviewers check the plan as it is now, until both approve\") and \"Abort\""
@@ -2620,8 +2630,11 @@ show_dialog() {
   if [[ $1 == plan ]]; then
     named=$(protected_named "$3/plan.md" | listed)
     said=$(plan_verdicts "$3")
+    said=${said:+Plan $said}
+  elif [[ -n $(looks "$3") ]]; then
+    said="Pictures or timings of the result are in $3/look"
   fi
-  out=$(herdr agent prompt "$2" "$(gate_dialog_prompt "$1" "$named" "${said:+Plan $said}")" 2>&1) \
+  out=$(herdr agent prompt "$2" "$(gate_dialog_prompt "$1" "$named" "$said")" 2>&1) \
     || warn "$2: no approval dialog: $(herr_msg "$out")"
 }
 
@@ -2795,7 +2808,19 @@ protected_named() {
     | awk 'tolower($0) !~ /^(and|or|none)?$/ && !seen[$0]++'
 }
 
-# show_for_approval plan|build dir: the plan, or the branch's commits and diff stat, with the keys to answer
+# looks dir -> the pictures and timings the builder saved in the run dir's look/, a line each,
+# those marked that were made before the last commit, so perhaps of other code
+looks() {
+  local file made last
+  last=$(git -C "$WT" log -1 --format=%ct 2>/dev/null) || last=0
+  while IFS= read -r file; do
+    made=$(date -r "$1/look/$file" +%s 2>/dev/null) || continue
+    if ((made < last)); then printf '%s (made before the last commit)\n' "$file"; else printf '%s\n' "$file"; fi
+  done < <(cd "$1/look" 2>/dev/null && find . -type f | sed 's|^\./||' | sort)
+}
+
+# show_for_approval plan|build dir: the plan, or the branch's commits and diff stat and the
+# pictures and timings of the result, with the keys to answer
 show_for_approval() {
   local n said color=never width=80 a p r v b esc="" base
   a=$(key a) p=$(key p) r=$(key r) v=$(key v) b=$(key b)
@@ -2828,6 +2853,8 @@ show_for_approval() {
       git -C "$WT" log --oneline --color="$color" "$base..HEAD"
       git -C "$WT" diff --stat="$((width - 4))" --color="$color" "$base...HEAD"
     } 2>/dev/null | sed 's/^/    /' >&2 || warn "could not show the branch"
+    said=$(looks "$2")
+    [[ -z $said ]] || printf '\n%s what the builder saved of the result to look at, in %s:\n\n%s\n' "$TAG" "$2/look" "    ${said//$'\n'/$'\n'    }" >&2
     printf '\n%s [%s]pprove (look at the worktree or talk to the builder%s first if you like), [%s]evise with a note, a[%s]ort? (%s/%s/%s) ' "$TAG" "$a" "$esc" "$r" "$b" "$a" "$r" "$b" >&2
   fi
 }
@@ -3455,6 +3482,7 @@ plan_phase() {
     # what an earlier plan and its build left would pass as this one's, its marker included
     rm -f "${TASK_STATE:?}/state" "$TASK_STATE/allow-protected" "$WT/$RUN_DIR/plan.md" "$WT/$RUN_DIR/plan-changes.md"
     rm -f "$WT/$RUN_DIR"/{plan-review,review,response,copilot}-* "$WT/$RUN_DIR"/gate-*.log
+    rm -rf "${WT:?}/$RUN_DIR/look"
     write_plan "$PLAN_AGENT"
     mark written 1
   fi

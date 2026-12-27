@@ -56,7 +56,9 @@ nearly all of them cached.
 ## How a run goes
 
 1. **Plan.** The planner explores the repo and writes `plan.md`. If the task is ambiguous
-   in a way that changes the design, it asks you first.
+   in a way that changes the design, it asks you first. For a change to how something looks,
+   moves or responds, which no test judges, it plans pictures or timings of the result,
+   which the builder saves for the reviewers and for you.
 2. **Plan review.** Codex and the builder each review the plan. If either objects, the
    planner revises and both check the revision, up to `FACTORY_PLAN_ROUNDS` rounds; an
    objection in the last round still gets its revision.
@@ -260,8 +262,10 @@ with the files under it, and no others; the pull request lists them.
 the branch's commits and diff stat and waits the same way: the builder's dialog, or `a`
 approve, `r` revise with a note, `b` abort. A note goes to the builder and starts the
 rounds over: up to `FACTORY_ROUNDS` more of gate, guardrails and reviews, as the reviewers
-often object to what it changed, until both approve and you are asked again. Look at the
-worktree, or talk to the builder in its pane after Esc on its dialog, first if you like.
+often object to what it changed, until both approve and you are asked again. Where the
+plan asked for pictures or timings of the result, Factory lists them and marks those made
+before the last commit. Look at them and at the worktree, or talk to the builder in its
+pane after Esc on its dialog, first if you like.
 
 **Merge.** On approval the bead is closed, unless bd keeps it open for an open blocker or
 child, which Factory then tells you, and you get a toast; the branch, named
@@ -317,7 +321,8 @@ what the agents may not run), `plan-review-N.md` (Codex), `plan-review-N-build.m
 pushback), `plan-changes.md` (what the planner changed after your note; shown once at the
 approval prompt, then removed), `copilot-N.md` and `copilot-N-response.md` (Copilot's
 comments and the builder's pushback), `gate-N.log` (also `gate-pr.log` and
-`gate-copilot-N.log`), and `env.sh` (the PATH the panes' shells start with).
+`gate-copilot-N.log`), `look/` (the pictures and timings of the result, where the plan
+asks for them), and `env.sh` (the PATH the panes' shells start with).
 
 Factory keeps what you decide, and how far the run got, out of the worktree, in its own
 state for the task:
