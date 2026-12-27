@@ -56,9 +56,9 @@ nearly all of them cached.
 ## How a run goes
 
 1. **Plan.** The planner explores the repo and writes `plan.md`. If the task is ambiguous
-   in a way that changes the design, it asks you first. For a change to how something looks,
-   moves or responds, which no test judges, it plans pictures or timings of the result,
-   which the builder saves for the reviewers and for you.
+   in a way that changes the design, or several features in one, it asks you first. For a
+   change to how something looks, moves or responds, which no test judges, it plans pictures
+   or timings of the result, which the builder saves for the reviewers and for you.
 2. **Plan review.** Codex and the builder each review the plan. If either objects, the
    planner revises and both check the revision, up to `FACTORY_PLAN_ROUNDS` rounds; an
    objection in the last round still gets its revision.
@@ -239,7 +239,10 @@ asks you in its own question dialog, with options where they help, and goes on w
 answers; a toast tells you it waits for your input, and it waits as long as you need. If
 you dismiss the dialog, Factory has the planner plan with stated assumptions, which you
 see at approval; its Chat about this option does not wait for a chat either, so discuss
-the plan at approval or revise it with a note.
+the plan at approval or revise it with a note. It also offers to cut a task that is several
+features in one. If you agree, the bead becomes the first part, which the run goes on with,
+its old text kept in a comment; each further part gets a bead that waits for the one
+before it, for `fy next` once that is merged.
 
 **Plan approval.** Factory prints the plan, how the last review round of it went, whether
 the plan changed since, and where the round's notes are, and waits; the planner's dialog

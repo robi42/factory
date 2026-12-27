@@ -20,6 +20,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   timings of the result: the builder saves them to `look/` in the run dir, both reviewers
   look at them, and Factory lists them at your approval, those older than the last commit
   marked.
+- A task of several features went through in one piece, for hours and in a diff hard to
+  review. The planner now offers to cut such a task before it plans: if you agree, the bead
+  becomes the first part, and Factory files the others, each to wait for the one before.
+  Never under `--auto`, where nobody is there to ask.
 
 ### Changed
 

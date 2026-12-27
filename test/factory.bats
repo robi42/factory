@@ -1266,6 +1266,21 @@ P
   [ "$(cat "$TMP/recorded")" = "the planner asked: Which format? Answer: CSV Notes: keep the header" ]
   dialog Format "Which?" '[{"label":"CSV"}]' "(notes only)" "either works" | cmd_dialog_hook plan toy-9 "$run" "$st"
   [ "$(tail -1 "$TMP/recorded")" = "the planner asked: Which? Answer: (no option) Notes: either works" ]
+  [ ! -e "$st/cut" ]
+  # whether to cut the task: a yes, in the option's words or the human's own, is marked for
+  # cut_task; a no takes the mark away
+  local cut='[{"label":"Cut it"},{"label":"Keep it whole"}]'
+  dialog "Cut task" "Cut it into selecting and sharing?" "$cut" "Cut it" | cmd_dialog_hook plan toy-9 "$run" "$st"
+  [ -e "$st/cut" ]
+  [ "$(tail -1 "$TMP/recorded")" = "the planner asked: Cut it into selecting and sharing? Answer: Cut it" ]
+  dialog "Cut task" "Cut it?" "$cut" "Keep it whole" | cmd_dialog_hook plan toy-9 "$run" "$st"
+  [ ! -e "$st/cut" ]
+  dialog "Cut task" "Cut it?" "$cut" "yes, but sharing first" | cmd_dialog_hook plan toy-9 "$run" "$st"
+  [ -e "$st/cut" ]
+  printf 'toy-10\n' >"$st/cut" # a part filed before the run was stopped; asked again, it stays on record
+  dialog "Cut task" "Cut it?" "$cut" "Cut it" | cmd_dialog_hook plan toy-9 "$run" "$st"
+  [ "$(cat "$st/cut")" = toy-10 ]
+  rm "$st/cut"
   # Chat about this closes a dialog with no answer: the turn's end clears the mark
   hook PreToolUse | cmd_dialog_hook plan toy-9 "$run" "$st"
   hook Stop | cmd_dialog_hook plan toy-9 "$run" "$st"
@@ -2310,6 +2325,9 @@ IN
   [[ $(plan_prompt) == *"reply with its content as Markdown, not in a code block"* ]]
   # the planner asks in its own dialog; the approvals are the human's, in Factory's dialog or typed
   [[ $(plan_prompt) == *"ask the human first with your AskUserQuestion tool"*"The human approves, revises or aborts the plan in the dialog Factory has you show, or with !fy approve (--allow-protected"*"!fy reject '<note>' or !fy abort; never run these, and when the human tells you such a thing in words, tell them which to type."* ]]
+  # it offers to cut a task of several features, where a human is there to agree
+  [[ $(plan_prompt) == *'If the task is several features in one'*'header "Cut task"'*'options "Cut it" and "Keep it whole"'*"to .factory/run/parts/1.md, 2.md and so on"*"Then plan the first part only: once your turn ends, that part is this task, and Factory files the others."$'\n'* ]]
+  [[ $(FACTORY_APPROVAL=auto plan_prompt) != *"Cut task"* ]]
   [[ $(plan_prompt) != *"decisions.md"* ]]
   mkdir -p "$TASK_STATE"
   printf -- '- the planner asked: Which format? Answer: CSV\n' >"$TASK_STATE/decisions.md"
@@ -2453,20 +2471,30 @@ IN
   }
   # a new plan is marked for round 1 before its review, for round 2 once revised; what the
   # build of an earlier one left to look at goes
-  mkdir -p "$run/look"
+  mkdir -p "$run/look" "$run/parts" "$TASK_STATE"
   : >"$run/look/old.png"
+  : >"$run/parts/1.md"
+  : >"$TASK_STATE/cut" # the human's yes stays, as it stays on record in decisions.md
+  # the cut comes before the plan's reviews, so that they judge it by the first part
+  cut_task() {
+    [[ -e $TASK_STATE/cut && -s $run/plan.md ]] || return 1
+    printf 'cut at %s\n' "$(resume_point)"
+  }
   : >"$TMP/n"
   printf '%s\n' REVISE APPROVE APPROVE APPROVE >"$TMP/verdicts"
   run plan_phase "$TMP"
   [ "$status" -eq 0 ]
-  [[ $output == *"planning"*"planned"*"review plan-review-1.md at written 1"*"revised at written 1"*"review plan-review-2.md at written 2"*"to the human, at reviewed" ]]
+  [[ $output == *"planning"*"planned"*"cut at written 1"*"review plan-review-1.md at written 1"*"revised at written 1"*"review plan-review-2.md at written 2"*"to the human, at reviewed" ]]
   [ ! -e "$run/look" ]
+  [ ! -e "$run/parts" ]
   # a rerun at round 2: the plan and round 1's reviews stay, and nobody plans
   rm "$run/plan-review-2.md" "$run/plan-review-2-build.md"
+  mark written 2
   : >"$TMP/n"
   printf '%s\n' APPROVE APPROVE >"$TMP/verdicts"
   run plan_phase "$TMP" 2
   [ "$status" -eq 0 ]
+  [[ $output == *"cut at written 2"* ]] # one the stopped run left halfway goes on
   [[ $output == *"the plan is already written; not planning again"*"the turn of planner ended"*"plan review round 2"*"review plan-review-2.md"*"review plan-review-2-build.md"*"to the human, at reviewed" ]]
   [[ $output != *"planned"* ]]
   [[ $output != *"plan-review-1"* ]]
@@ -3062,6 +3090,105 @@ JSON
   run resolve_task "$TMP/nowhere" toy-1
   [ "$status" -eq 1 ]
   [[ $output == *"no beads in"* ]]
+}
+
+# cut_ready: a task whose planner wrote three parts, on a bd that records what it is told and
+# files each new bead as the next of toy-2, toy-3, …
+cut_ready() {
+  WT=$TMP
+  TASK_ID=toy-1 TASK_TITLE="Select, review, share" TASK_DESC="do all three"
+  mkdir -p "$TASK_STATE" "$TMP/$RUN_DIR/parts"
+  printf '# Select\n\nmark photos\n\n- x marks one\n' >"$TMP/$RUN_DIR/parts/1.md"
+  printf '\nReview\nlook at the marked ones\n' >"$TMP/$RUN_DIR/parts/2.md"
+  printf '## Share\n' >"$TMP/$RUN_DIR/parts/3.md"
+  : >"$TMP/bd.log"
+  bd() {
+    shift 2 # -C repo
+    case "$*" in
+      "show toy-1 --json")
+        if grep -q '^update' "$TMP/bd.log"; then
+          printf '[{"id":"toy-1","title":"Select","description":"mark photos"}]\n'
+        else
+          printf '[{"id":"toy-1","title":"Select, review, share","issue_type":"feature","priority":1,"parent":"toy-0","labels":["gui","grid"]}]\n'
+        fi
+        ;;
+      "dep list toy-1 --direction up --json")
+        printf '[{"id":"toy-7","status":"open","dependency_type":"blocks"},{"id":"toy-8","status":"closed","dependency_type":"blocks"},{"id":"toy-9","status":"open","dependency_type":"related"}'
+        ! grep -q '^create' "$TMP/bd.log" || printf ',{"id":"toy-2","status":"open","dependency_type":"blocks"}' # the part a cut stopped after
+        printf ']\n'
+        ;;
+      *)
+        printf '%q ' "$@" >>"$TMP/bd.log"
+        printf '\n' >>"$TMP/bd.log"
+        [[ $1 != create ]] || printf 'toy-%s\n' "$(($(grep -c '^create' "$TMP/bd.log") + 1))"
+        ;;
+    esac
+  }
+}
+
+@test "cut_task: with your yes, the bead becomes the first part, the others are filed to wait one for the other, and what waited for the task waits for the last" {
+  cut_ready
+  # the planner's parts alone file nothing: it plans the whole task then
+  planner_turn() { printf 'asked %s: %s\n' "$1" "$2"; }
+  PLAN_AGENT=planner
+  run cut_task "$TMP"
+  [ "$status" -eq 0 ]
+  [[ $output == *"the planner cut the task without your word on it; it is to plan the whole"*"asked planner: "*"Make .factory/run/plan.md the plan of the whole task."* ]]
+  [ ! -s "$TMP/bd.log" ]
+  [ ! -e "$TMP/.factory/run/parts" ]
+  cut_ready
+  : >"$TASK_STATE/cut"
+  cut_task "$TMP" 2>"$TMP/said"
+  local as_was="--type feature --priority 1 --parent toy-0 --labels gui\\,grid --silent "
+  [ "$(sed -n 1p "$TMP/bd.log")" = "create --title Review -d look\\ at\\ the\\ marked\\ ones --deps blocked-by:toy-1 $as_was" ]
+  [ "$(sed -n 2p "$TMP/bd.log")" = "create --title Share -d '' --deps blocked-by:toy-2 $as_was" ]
+  [ "$(sed -n 3p "$TMP/bd.log")" = "dep add toy-7 toy-3 " ]
+  # what the task said is kept before it is replaced
+  [[ $(sed -n 4p "$TMP/bd.log") == "comment toy-1 "*"cut, as you agreed: this is the first part, then come toy-2, toy-3. It was: Select, review, share"*"do all three' " ]]
+  [[ $(sed -n 5p "$TMP/bd.log") == "update toy-1 --title Select -d "*"mark photos"*"marks one' " ]]
+  [ "$(wc -l <"$TMP/bd.log")" -eq 5 ]
+  # the run goes on with the first part
+  [ "$TASK_TITLE" = Select ]
+  [ "$TASK_DESC" = "mark photos" ]
+  grep -q 'part 3 filed as toy-3: Share' "$TMP/said"
+  # all is done: a rerun has nothing to go on with
+  [ ! -e "$TASK_STATE/cut" ]
+  [ ! -e "$TMP/.factory/run/parts" ]
+}
+
+@test "cut_task: a task kept whole is left alone; a cut bd stops halfway leaves the bead as it was, and a rerun goes on with it" {
+  cut_ready
+  : >"$TASK_STATE/cut"
+  rm "$TMP/$RUN_DIR/parts/2.md" # one part is no cut
+  run cut_task "$TMP"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  cut_ready
+  : >"$TASK_STATE/cut"
+  eval "taking_$(declare -f bd)"
+  bd() { [[ $* != *"--title Share"* ]] && taking_bd "$@"; }
+  run cut_task "$TMP"
+  [ "$status" -eq 1 ]
+  [[ $output == *"bd did not take part 3 of toy-1 in $TMP/.factory/run/parts; rerun to go on with the cut"* ]]
+  [ "$(grep -c '^update\|^comment\|^dep' "$TMP/bd.log")" -eq 0 ]
+  [ "$(cat "$TASK_STATE/cut")" = toy-2 ]
+  # part 2 is filed already, and is no task of another's that waits for this one
+  bd() { taking_bd "$@"; }
+  run cut_task "$TMP"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^create --title Review ' "$TMP/bd.log")" -eq 1 ]
+  [ "$(grep -c '^create --title Share .*--deps blocked-by:toy-2 ' "$TMP/bd.log")" -eq 1 ]
+  [ "$(grep '^dep' "$TMP/bd.log")" = "dep add toy-7 toy-3 " ]
+  [ "$(grep -c '^update toy-1 --title Select ' "$TMP/bd.log")" -eq 1 ]
+  # nothing is filed while bd cannot say what waits for the task
+  cut_ready
+  : >"$TASK_STATE/cut"
+  eval "taking_$(declare -f bd)"
+  bd() { [[ $* != *"dep list"* ]] && taking_bd "$@"; }
+  run cut_task "$TMP"
+  [ "$status" -eq 1 ]
+  [[ $output == *"bd cannot list what waits for toy-1 in $TMP"* ]]
+  [ ! -s "$TMP/bd.log" ]
 }
 
 @test "need_beads: a fresh clone, with bd's metadata but no database yet, is told to bootstrap it" {

@@ -976,6 +976,59 @@ resolve_task() {
   fi
 }
 
+# cut_task repo: file the parts the planner cut the task into (cut_rule), once the human has
+# agreed (cmd_dialog_hook's mark). The bead becomes the first part, what it said before kept
+# in a comment; each other part gets a bead like it that waits for the part before; and what
+# waited for the task waits for the last. The mark names the beads filed, a line each, so that
+# a rerun goes on with a cut stopped halfway, and goes with the parts once all is done. Parts
+# nobody agreed to are taken back: the plan is of the whole task then.
+cut_task() {
+  local dir="$WT/$RUN_DIR/parts" was last=$TASK_ID n id bead waiting like text filed
+  [[ -s $dir/1.md && -s $dir/2.md ]] || return 0
+  if [[ ! -e $TASK_STATE/cut ]]; then
+    warn "the planner cut the task without your word on it; it is to plan the whole"
+    planner_turn "$PLAN_AGENT" "Factory has no yes from the human to cut this task, so it filed no part of it. Make $RUN_DIR/plan.md the plan of the whole task."
+    rm -rf "$dir"
+    return 0
+  fi
+  was="$TASK_TITLE"$'\n\n'"$TASK_DESC"
+  mapfile -t filed <"$TASK_STATE/cut"
+  bead=$(bd_one "$1" show "$TASK_ID") || die "bd cannot show $TASK_ID in $1"
+  mapfile -t like < <(jq -r '"--type", .issue_type, "--priority", .priority, (.parent // empty | "--parent", .),
+    (.labels // [] | select(length > 0) | "--labels", join(","))' <<<"$bead")
+  waiting=$(bd_json "$1" dep list "$TASK_ID" --direction up \
+    | jq -r --arg filed "${filed[*]}" '.[] | select(.dependency_type == "blocks" and .status != "closed") | .id | select(IN($filed | split(" ")[]) | not)') \
+    || die "bd cannot list what waits for $TASK_ID in $1"
+  for ((n = 2; ; n++)); do
+    [[ -s $dir/$n.md ]] || break
+    text=(--title "$(part_title "$dir/$n.md")" -d "$(part_text "$dir/$n.md")")
+    id=${filed[n - 2]:-}
+    if [[ -n $id ]]; then
+      bd -C "$1" update "$id" "${text[@]}" >/dev/null || die "bd did not take part $n of $TASK_ID in $dir; rerun to go on with the cut"
+    else
+      id=$(bd -C "$1" create "${text[@]}" --deps "blocked-by:$last" "${like[@]}" --silent) \
+        || die "bd did not take part $n of $TASK_ID in $dir; rerun to go on with the cut"
+      printf '%s\n' "$id" >>"$TASK_STATE/cut"
+      log "part $n filed as $id: ${text[1]}"
+    fi
+    last=$id
+  done
+  for id in $waiting; do
+    bd -C "$1" dep add "$id" "$last" >/dev/null || warn "bd did not have $id wait for $last, the last part"
+  done
+  bd_note "$1" "$TASK_ID" "cut, as you agreed: this is the first part, then come $(listed <"$TASK_STATE/cut"). It was: $was" \
+    || die "bd did not take what $TASK_ID said before as a comment; rerun to go on with the cut"
+  bd -C "$1" update "$TASK_ID" --title "$(part_title "$dir/1.md")" -d "$(part_text "$dir/1.md")" >/dev/null \
+    || die "bd did not take the first part of $TASK_ID in $dir; rerun to go on with the cut"
+  rm -rf "$dir" "$TASK_STATE/cut"
+  bead_task "$1" "$TASK_ID"
+  log "$TASK_ID is the first part now: $TASK_TITLE"
+}
+
+# part_title, part_text file: a part's title, its first line with text, and all below that
+part_title() { awk 'NF {sub(/^#+ */, ""); print; exit}' "$1"; }
+part_text() { awk 'text && (NF || begun) {begun = 1; print} NF {text = 1}' "$1"; }
+
 # bd_push repo: push the beads database to its Dolt sync remote (refs/dolt/data on the
 # git remote), so tasks, comments and memories survive this machine. Skips when no
 # remote is configured; warns, never fails, when the push does not work.
@@ -2173,9 +2226,19 @@ You are the planner. Explore this repo, then write a short, specific implementat
 If the task changes how something looks, moves or responds on a screen, which no test judges, plan how the builder shows the result: a small script in this repo that saves pictures or timings of it, run on test data, added with the task where there is none.
 End the plan with one line, Protected paths: none, or Protected paths: and the paths the build must change, comma-separated and nothing else; once the human allows protected paths at approval, the build may change those and no others. Protected are these git pathspecs: $(protected_globs "$WT" | tr '\n' ' ')
 Do not write the code itself and do not change any file outside $RUN_DIR/; Factory checks.
-If the task is ambiguous in a way that would change the design, ask the human first with your AskUserQuestion tool (up to four questions, with options where they help); prefer a plan with stated assumptions when the ambiguity is minor.$([[ ! -s $TASK_STATE/decisions.md ]] || printf ' The human'"'"'s answers and decisions on this task so far are in %s; read them before asking again.' "$RUN_DIR/decisions.md")$(approval_rule plan)
+If the task is ambiguous in a way that would change the design, ask the human first with your AskUserQuestion tool (up to four questions, with options where they help); prefer a plan with stated assumptions when the ambiguity is minor.$([[ ! -s $TASK_STATE/decisions.md ]] || printf ' The human'"'"'s answers and decisions on this task so far are in %s; read them before asking again.' "$RUN_DIR/decisions.md")$(cut_rule)$(approval_rule plan)
 $MEMORY
 Once the file is written, reply with its content as Markdown, not in a code block.
+P
+}
+
+# cut_rule: a task too big for one careful review is worth cutting, which only the human can
+# agree to (FACTORY_APPROVAL=ask): the planner asks and writes the parts, cut_task files them
+cut_rule() {
+  [[ $FACTORY_APPROVAL == ask ]] || return 0
+  cat <<P
+
+If the task is several features in one, more than one careful review can take in, and they can be built and merged one after the other, ask the human first whether to cut it: one question of that tool, header "Cut task", naming the parts in order, options "Cut it" and "Keep it whole". If they agree, write each part as a task of its own, with all that concerns it, to $RUN_DIR/parts/1.md, 2.md and so on, its title on the first line. Then plan the first part only: once your turn ends, that part is this task, and Factory files the others.
 P
 }
 
@@ -3482,10 +3545,11 @@ plan_phase() {
     # what an earlier plan and its build left would pass as this one's, its marker included
     rm -f "${TASK_STATE:?}/state" "$TASK_STATE/allow-protected" "$WT/$RUN_DIR/plan.md" "$WT/$RUN_DIR/plan-changes.md"
     rm -f "$WT/$RUN_DIR"/{plan-review,review,response,copilot}-* "$WT/$RUN_DIR"/gate-*.log
-    rm -rf "${WT:?}/$RUN_DIR/look"
+    rm -rf "${WT:?}/$RUN_DIR/look" "$WT/$RUN_DIR/parts"
     write_plan "$PLAN_AGENT"
     mark written 1
   fi
+  cut_task "$1" # the one of a run that stopped before all parts were filed, too
   review_plan "$round" "$FACTORY_PLAN_ROUNDS"
   mark reviewed
   approve_plan "$1"
@@ -4259,7 +4323,8 @@ task_args() {
 # hook's JSON on stdin (see dialog_hooks). A question dialog opening leaves a mark naming its
 # tool call (asking), which goes as the dialog closes. The answer to Factory's approval dialog
 # goes to the gate as approve, reject or abort would send it; any other answer goes into the
-# task's decisions.
+# task's decisions. One to the planner's question whether to cut the task (cut_rule) that is
+# not a no is marked for cut_task as well.
 cmd_dialog_hook() {
   local role=$1 TASK_ID=$2 dir=$3 TASK_STATE=$4 in event n i header q a notes topic # the hook's task alone
   in=$(cat)
@@ -4295,6 +4360,9 @@ cmd_dialog_hook() {
         [[ $a != "(notes only)" ]] || a="" # Claude Code's answer when the human wrote only notes
         [[ -n $a$notes ]] || continue
         record_answer "$dir" "the $(role_of "$role") asked: $q Answer: ${a:-(no option)}${notes:+ Notes: $notes}"
+        [[ $topic == "cut task" ]] || continue
+        # added to, not emptied: it names the parts filed (cut_task)
+        if [[ $a == "Keep it whole" ]]; then rm -f "$TASK_STATE/cut"; else : >>"$TASK_STATE/cut"; fi
         ;;
     esac
   done
