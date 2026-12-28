@@ -6139,6 +6139,20 @@ SH
   [ "$output" = "$HOME/.herdr/worktrees/app/factory-toy-abe" ]
 }
 
+@test "raise_pr: a title longer than GitHub takes is cut for the pull request" {
+  fake_task
+  WT=$TMP BASE=main BRANCH=factory/toy-1
+  TASK_TITLE=$(printf 'x%.0s' {1..300})
+  rebase_onto_base() { :; }
+  guarded() { :; }
+  push_gated() { :; }
+  git() { :; }
+  pr_body() { :; }
+  gh() { [[ $2 != create ]] || printf '%s\n' "$@" >"$TMP/create"; } # none open yet
+  raise_pr builder
+  [ "$(grep -A1 -x -e --title "$TMP/create" | tail -n1 | tr -d '\n' | wc -m)" -eq 256 ]
+}
+
 @test "existing_pr: the branch's open pull request, or nothing" {
   WT=$TMP
   BRANCH=factory/toy-1

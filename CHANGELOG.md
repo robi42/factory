@@ -25,6 +25,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   toast, and an approved one stayed open with its pull request up. It is a warning now.
 - After a rerun, the pull request listed the reviews of the run before as well, so that an
   approved build could end on a REVISE. It now lists those of the last run only.
+- A task title of more than 256 characters, which GitHub does not take, failed the pull
+  request after all the work. The pull request now gets the first 256.
 - `--pr` ran the repo's pre-push hook as the run started, where Factory only checks that
   origin takes a push. The hook now runs for the push itself.
 

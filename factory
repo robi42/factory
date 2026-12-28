@@ -1979,8 +1979,7 @@ existing_pr() {
 # raise_pr builder-agent: bring the branch up to date with origin's base, check its tip, push it
 # and open its pull request, or take the one open. Sets PR_URL.
 raise_pr() {
-  need gh
-  git -C "$WT" remote get-url origin >/dev/null 2>&1 || die "$WT has no origin remote"
+  local title
   rebase_onto_base "$1"
   guarded || regate "$1" pr
   push_gated -q --force-with-lease || die "could not push $BRANCH to origin"
@@ -1990,7 +1989,8 @@ raise_pr() {
   if [[ -n $PR_URL ]]; then
     log "pull request already open, reusing it: $PR_URL"
   else
-    PR_URL=$(gh_wt pr create --base "$BASE" --head "$BRANCH" --title "$TASK_ID: $TASK_TITLE" --body "$(pr_body)") \
+    title="$TASK_ID: $TASK_TITLE" # GitHub takes 256 characters, a bead's title may have 500
+    PR_URL=$(gh_wt pr create --base "$BASE" --head "$BRANCH" --title "${title:0:256}" --body "$(pr_body)") \
       || die "gh could not open a pull request for $BRANCH"
     log "opened $PR_URL"
   fi
