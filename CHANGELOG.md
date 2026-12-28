@@ -27,6 +27,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   approved build could end on a REVISE. It now lists those of the last run only.
 - A task title of more than 256 characters, which GitHub does not take, failed the pull
   request after all the work. The pull request now gets the first 256.
+- A rerun asked Copilot to review again a commit it had reviewed, and nobody read that second
+  review. The reply to Copilot also left out comments on a file with a space in its path.
 - `--pr` ran the repo's pre-push hook as the run started, where Factory only checks that
   origin takes a push. The hook now runs for the push itself.
 

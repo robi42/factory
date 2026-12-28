@@ -3106,11 +3106,11 @@ JSON
 }
 
 @test "copilot_reply_body: the addressed comments and any pushback, or that nothing changed" {
-  printf 'hello.py:7: Use f-strings\n    here.\ntest_hello.py:9: Missing case\n' >"$TMP/c.md"
+  printf 'hello.py:7: Use f-strings\n    here: there.\ndocs/My Guide.md:9: Missing: see a.py:3: case\n' >"$TMP/c.md"
   run copilot_reply_body 2 abcdef0123456 "$TMP/c.md" "$TMP/none.md"
   [ "${lines[0]}" = "Addressed Copilot review round 2 in abcdef0:" ]
   [ "${lines[1]}" = "- hello.py:7" ]
-  [ "${lines[2]}" = "- test_hello.py:9" ]
+  [ "${lines[2]}" = "- docs/My Guide.md:9" ]
   [ "${#lines[@]}" -eq 3 ]
   printf 'f-strings are not house style here.\n' >"$TMP/r.md"
   run copilot_reply_body 2 abcdef0123456 "$TMP/c.md" "$TMP/r.md"
@@ -6262,14 +6262,14 @@ SH
   mkdir -p "$REPO/.factory/run"
   FACTORY_COPILOT_ROUNDS=3
   VERDICT="🟡 Changes recommended"
-  # GitHub, with pull request 7: Copilot has reviewed the head, and two of its threads are open,
+  # GitHub, with pull request 7: Copilot reviews a commit once asked, and two of its threads are open,
   # one from a review asked for by hand between two runs, on a commit before the head
   printf 'earlier\nnew\n' >"$TMP/open"
   gh() {
     local last=${*: -1}
     case "$*" in
-      *requested_reviewers*) printf 'requested\n' >>"$TMP/requested" ;;
-      *"/pulls/7/reviews") jq -n --arg sha "$(git -C "$REPO" rev-parse HEAD)" --arg verdict "$VERDICT" \
+      *requested_reviewers*) git -C "$REPO" rev-parse HEAD >>"$TMP/requested" ;;
+      *"/pulls/7/reviews") jq -n --arg sha "$(tail -n1 "$TMP/requested" 2>/dev/null)" --arg verdict "$VERDICT" \
         '[{user: {login: "copilot-pull-request-reviewer[bot]"}, commit_id: $sha, body: "### \($verdict)\n\nSee below."}]' ;;
       *resolveReviewThread*)
         awk -v id="${last#id=}" '$0 != id' "$TMP/open" >"$TMP/left"
@@ -6303,6 +6303,7 @@ SH
   [ "$COPILOT_NOTE" = "Copilot: 🟢 Approval recommended, 1 nit(s) left open" ]
   [ "$(<"$TMP/open")" = earlier ]
   [ "$(grep -c '' "$TMP/handed")" -eq 2 ]
+  [ "$(grep -c '' "$TMP/requested")" -eq 2 ] # nor another review of a commit it has reviewed
 }
 
 @test "copilot_loop: threads GitHub does not give are not taken for a clean review" {

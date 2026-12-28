@@ -2139,7 +2139,7 @@ copilot_reply_body() {
   else
     printf 'Answered Copilot review round %s without changes:\n\n' "$round"
   fi
-  grep -oE '^[^ ]+:[0-9?]+:' "$comments" | sed 's/:$//; s/^/- /'
+  sed -nE 's/^([^ ]([^:]|:[^ ])*): .*/- \1/p' "$comments" # up to the first ": ", as a path may hold spaces
   if [[ -s $response ]]; then
     printf '\nNot changed, and why:\n\n%s\n' "$(<"$response")"
   fi
@@ -2179,11 +2179,12 @@ copilot_loop() {
   n=${url##*/}
   while ((round <= FACTORY_COPILOT_ROUNDS)); do
     sha=$(git -C "$WT" rev-parse HEAD)
-    copilot_request "$n" || {
+    # on a rerun Copilot may have reviewed this commit already; another review would go unread
+    copilot_reviewed "$n" "$sha" || copilot_request "$n" || {
       COPILOT_NOTE="Copilot review could not be requested"
       return 1
     }
-    log "Copilot review requested for ${sha:0:7} (round $round)"
+    log "waiting for Copilot's review of ${sha:0:7} (round $round)"
     copilot_wait "$n" "$sha" || {
       COPILOT_NOTE="no Copilot review within $((COPILOT_WAIT_S / 60)) min"
       return 1
@@ -2207,10 +2208,9 @@ copilot_loop() {
       log "$COPILOT_NOTE"
       return 0
     fi
-    log "Copilot: $verdict"
     printf '%s\n' "$comments" >"$WT/$RUN_DIR/copilot-$round.md"
     rm -f "$WT/$RUN_DIR/copilot-$round-response.md" # an earlier run's would be posted as this round's
-    log "Copilot left $(comment_count <"$WT/$RUN_DIR/copilot-$round.md") comment(s); asking the builder"
+    log "Copilot: ${verdict:-reviewed}, $(comment_count <<<"$comments") comment(s) open; asking the builder"
     ask "$agent" "$(copilot_fix_prompt "$round")"
     # changes not committed fail the guardrails, after however long the gate takes: a commit
     # the signer refused, say, locked while nobody was there to unlock it
