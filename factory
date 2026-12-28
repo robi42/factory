@@ -38,7 +38,7 @@ COPILOT_WAIT_S=900 # for each Copilot review
 # an hour: a turn stalled by then fails, one still working or waiting for your input toasts you
 # and goes on
 TURN_TIMEOUT_MS=3600000
-POLL_SECONDS=5 # between looks for your answer at a gate, and at an open question
+POLL_SECONDS=5 # between looks for your answer at a gate, at an open question, and at an agent whose error is to pass
 # the forbidden patterns; a repo's own .factory/guardrails.txt replaces them
 GUARDRAILS=$FACTORY_HOME/guardrails.txt
 RUN_DIR=.factory/run
@@ -1310,31 +1310,20 @@ listed() {
   printf '%s' "${list:-none}"
 }
 
-# guard_check worktree base [check...]: mechanical guardrails on the branch, one check after the
-# other. Prints violations, and sets GUARD_FAILED to the checks that found them. Git lists the
-# paths NUL-terminated (-z), as it stores them: a name it would quote, such as one with a
-# non-ASCII character, would match no check, and :(literal) keeps a name from being read as
-# a pathspec.
+# guard_check worktree base: mechanical guardrails on the branch, one check after the other.
+# Prints violations, and sets GUARD_FAILED to the checks that found them. Every check reads
+# base...HEAD or HEAD, in the helpers too. Git lists the paths NUL-terminated (-z), as it
+# stores them: a name it would quote, such as one with a non-ASCII character, would match no
+# check, and :(literal) keeps a name from being read as a pathspec.
 guard_check() {
-  local wt=$1 base=$2 bad=0 check dir
-  # every check reads base...HEAD or HEAD, in the helpers too; and what is tracked from an
-  # index read from HEAD, the branch's: the worktree's own, which an agent can write, would
-  # take a file staged there (git add -f) for a tracked one
-  local -x GIT_INDEX_FILE
-  dir=$(mktemp -d)
-  GIT_INDEX_FILE=$dir/index
-  # without a commit, guard_commits says so
-  git -C "$wt" read-tree HEAD 2>/dev/null || rm -f "$GIT_INDEX_FILE"
+  local bad=0 check
   GUARD_FAILED=""
-  local checks=("${@:3}") # the guard_* checks named, else all of them
-  ((${#checks[@]})) || checks=(top clean commits readable artifacts tests protected run_dir ignored symlinks lines)
-  for check in "${checks[@]}"; do
-    if ! "guard_$check" "$wt" "$base"; then
+  for check in top clean commits readable artifacts tests protected run_dir ignored symlinks lines; do
+    if ! "guard_$check" "$1" "$2"; then
       bad=1
       GUARD_FAILED+="${GUARD_FAILED:+ }$check"
     fi
   done
-  rm -rf "$dir"
   return $bad
 }
 
@@ -1452,9 +1441,8 @@ guard_ignored() {
 }
 
 # ignored_protected worktree -> each ignored file at a protected path, NUL-terminated. What is
-# tracked comes from an index read from HEAD, as in guard_check, which this may run inside:
-# the worktree's own, which an agent can write, would take a file staged there (git add -f)
-# for a tracked one.
+# tracked comes from an index read from HEAD: the worktree's own, which an agent can write,
+# would take a file staged there (git add -f) for a tracked one.
 ignored_protected() {
   local globs own kept dir
   local -x GIT_INDEX_FILE
@@ -1525,12 +1513,12 @@ guard_lines() {
     bad=1
   fi
   # A rename (R) lists its old path, then its new one: given both, git pairs them and shows
-  # only what changed, where the new path alone would read as all added. A copy's (C) lines
-  # count as added.
+  # only what changed, where the new path alone would read as all added. A copy is listed as an
+  # added file: guard_diff looks for renames alone (-M).
   while IFS= read -r -d '' st && IFS= read -r -d '' f; do
     old=""
-    if [[ $st == [RC]* ]]; then
-      [[ $st == C* ]] || old=$f
+    if [[ $st == R* ]]; then
+      old=$f
       IFS= read -r -d '' f
     fi
     added_lines "$1" "$2" "$f" ${old:+"$old"} >"$lines"
@@ -1583,8 +1571,8 @@ tests_changed_with_source() {
   while IFS= read -r -d '' meta && IFS= read -r -d '' f; do
     read -r _ _ was is st <<<"$meta"
     old=""
-    if [[ $st == [RC]* ]]; then
-      [[ $st == C* ]] || old=$f
+    if [[ $st == R* ]]; then
+      old=$f
       IFS= read -r -d '' f
     fi
     [[ $st == R* && $was == "$is" ]] && continue
@@ -1778,7 +1766,7 @@ gate_branch() {
   task_head
   sha=$HEAD_SHA
   dirty=$(tree_state "$WT")
-  if ! ignored=$(guard_check "$WT" "$sha" ignored); then dirty+=$ignored; fi
+  if ! ignored=$(guard_ignored "$WT"); then dirty+=$ignored; fi
   pass=$(recorded gate-pass) # "<commit> <log>", then the command
   was=${pass%%$'\n'*}
   if [[ -z $dirty && $was == "$sha "* && ${pass#*$'\n'} == "$GATE" ]]; then
@@ -1837,10 +1825,10 @@ guarded() {
   [[ $HEAD_SHA == "$(recorded guarded)" ]]
 }
 
-# work_state -> the commit checked out in the task's worktree, git's status line for each file
-# changed there (tree_state), and what the guardrails find, which also reads what git status
-# shows not, an ignored file: as a turn that changed nothing they check leaves it. A file
-# already changed and edited again keeps its line.
+# work_state -> what a turn that changes nothing the guardrails check leaves as it was: the
+# commit checked out in the task's worktree, git's status line for each file changed there
+# (tree_state), and what the guardrails find, which tells of an ignored file as well, as git
+# status does not. A file already changed and edited again keeps its line.
 work_state() {
   git -C "$WT" rev-parse --verify -q HEAD
   tree_state "$WT"
@@ -1873,10 +1861,6 @@ gate_then_guards() {
     return 1
   fi
 }
-
-# regate builder-agent label: the tip of the branch is not what the gate and the guardrails
-# passed on, as after a rebase or a commit by hand; they must pass on it before a push.
-regate() { gate_then_guards "$1" "$2" || die "gate or guardrails fail on the tip of $BRANCH (above; the gate's log is in $WT/$RUN_DIR): fix them there, then factory pr $TASK_REPO $TASK_ID"; }
 
 # -------------------------------------------------------------------- pr ----
 # rebase_in_progress worktree: 0 while a rebase is under way there
@@ -1989,7 +1973,9 @@ existing_pr() {
 raise_pr() {
   local title
   rebase_onto_base "$1"
-  guarded || regate "$1" pr
+  # a tip the gate and the guardrails have not passed on, as after a rebase or a commit by hand
+  guarded || gate_then_guards "$1" pr \
+    || die "gate or guardrails fail on the tip of $BRANCH (above; the gate's log is in $WT/$RUN_DIR): fix them there, then factory pr $TASK_REPO $TASK_ID"
   push_gated -q --force-with-lease || die "could not push $BRANCH to origin"
   # pushed by its id, the branch gets no upstream from git push -u: it tracks origin's from here
   git -C "$WT" branch -q --set-upstream-to="origin/$BRANCH" || warn "$BRANCH tracks no branch on origin"
@@ -2007,8 +1993,8 @@ raise_pr() {
 
 # post_looks: the pictures and videos the builder saved of the result, as a comment on the pull
 # request, for whoever judges it there; other files gh does not attach. What is on it already
-# stays out, so that a rerun adds what is new or changed since. The mark for what was made before
-# the last commit goes by when that was written: the rebase just before made it anew.
+# stays out, so that a rerun adds what is new or changed since. What was made before the last
+# commit is marked by that commit's author date (%at), which the rebase in raise_pr leaves alone.
 post_looks() {
   local line name file sum body="" sums="" said args=()
   while IFS= read -r line; do
@@ -2525,10 +2511,10 @@ gate_dialog_prompt() {
 # of the run dir, which the agents write. A plan note goes to the planner, then the plan goes
 # through review rounds of its own (review_again) and is shown again; the human may also ask
 # for those rounds alone. A build note is left in HUMAN_NOTE and 4 is returned for another
-# round. 3 aborts. While the gate listens, waiting in the task's state names it and this run
-# for those commands; it says typing while this terminal takes a note, and note while the plan
-# is reviewed again. The agent also asks the human in a question dialog in its pane, whose hook
-# answers the gate as the commands do (show_dialog).
+# round. 3 aborts. While the gate listens, the file `waiting` in the task's state names it and
+# this run for those commands; it says typing while this terminal takes a note, and note while
+# the plan is reviewed again. The agent also asks the human in a question dialog in its pane,
+# whose hook answers the gate as the commands do (show_dialog).
 human_gate() {
   local rc=0
   [[ $FACTORY_APPROVAL == ask ]] || return 0
@@ -2909,9 +2895,9 @@ protected_named() {
     | awk 'tolower($0) !~ /^(and|or|none)?$/ && !seen[$0]++'
 }
 
-# looks dir [date] -> the pictures and timings the builder saved in the run dir's look/, a line
-# each, those marked that were made before the last commit, so perhaps of other code; by the
-# commit's date, or by the one git's log gives for that format
+# looks dir [format] -> the pictures and timings the builder saved in the run dir's look/, a line
+# each; those made before the last commit, so perhaps of other code, are marked. The format, one
+# of git log's, picks the commit's date: %ct, its commit date, by default
 looks() {
   local file made last
   last=$(git -C "$WT" log -1 --format="${2:-%ct}" 2>/dev/null) || last=0
@@ -3183,15 +3169,14 @@ session_moved() {
 # nothing without a transcript. The transcript repeats a message's usage for each of its
 # blocks, so each message counts once.
 claude_tokens() {
-  local dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects files
-  [[ -n $1 ]] || return 0
-  mapfile -t files < <(compgen -G "$dir/*/$1.jsonl" && compgen -G "$dir/*/$1/subagents/*.jsonl")
-  ((${#files[@]})) || return 0
+  local file files
+  file=$(claude_transcript "$1") || return 0
+  mapfile -t files < <(compgen -G "${file%.jsonl}/subagents/*.jsonl")
   jq -rn '[inputs | select(.type == "assistant") | .message | select(.usage)] | group_by(.id)
     | map(max_by(.usage.output_tokens) | .usage)
     | [map(.input_tokens + (.cache_creation_input_tokens // 0) + (.cache_read_input_tokens // 0)),
       map(.cache_read_input_tokens // 0), map(.output_tokens)] | map(add // 0)
-    | "\(.[0]) \(.[1]) \(.[2])"' "${files[@]}"
+    | "\(.[0]) \(.[1]) \(.[2])"' "$file" "${files[@]}"
 }
 
 # codex_tokens session -> "input cached output" of a Codex session, the total its last count
@@ -3285,13 +3270,12 @@ open_task_workspace() {
 # start_or_adopt_agents repo: three agents in three panes, or on a rerun the task's agents in its
 # workspace, adopted while one of them lives on (adopt_agent)
 start_or_adopt_agents() {
-  local repo=$1 live plan_pane review_pane pane repo_root role
+  local repo=$1 live plan_pane review_pane pane role
   live=$(live_agents "$WS" "$PLAN_AGENT" "$BUILD_AGENT" "$REVIEW_AGENT")
-  repo_root=$(git -C "$repo" rev-parse --show-toplevel)
   if [[ $live != 0 ]]; then
     log "reusing the live agents of $TASK_ID in workspace $WS"
     for role in plan build review; do
-      adopt_agent "$role" "$repo_root"
+      adopt_agent "$role" "$repo"
     done
     return 0
   fi
@@ -3320,13 +3304,13 @@ start_or_adopt_agents() {
   done
   dialog_hooks plan >"$WT/$RUN_DIR/hooks-plan.json"
   dialog_hooks build >"$WT/$RUN_DIR/hooks-build.json"
-  launch_args plan "$repo_root"
+  launch_args plan "$repo"
   start_agent "$PLAN_AGENT" claude "$plan_pane" "${AGENT_ARGS[@]}"
-  launch_args build "$repo_root"
+  launch_args build "$repo"
   start_agent "$BUILD_AGENT" claude "$BUILD_PANE" "${AGENT_ARGS[@]}"
   set_color "$PLAN_AGENT" purple
   set_color "$BUILD_AGENT" cyan
-  launch_args review "$repo_root"
+  launch_args review "$repo"
   start_agent "$REVIEW_AGENT" codex "$review_pane" "${AGENT_ARGS[@]}"
   log "agents up: $PLAN_AGENT $BUILD_AGENT $REVIEW_AGENT"
 }
@@ -3556,8 +3540,8 @@ review_plan() {
   warn "plan rounds used up; the revision after round $((round - 1)) goes on unreviewed"
 }
 
-# review_again: a plan the human has seen goes through rounds of its own, up to
-# FACTORY_PLAN_ROUNDS more: one round after a note left them to ask for the next each time
+# review_again: a plan the human has seen goes through up to FACTORY_PLAN_ROUNDS rounds more:
+# with a single one after their note, they would have to ask for each of the next
 review_again() {
   local n
   n=$(plan_rounds "$WT/$RUN_DIR")
@@ -3779,12 +3763,6 @@ run_task() {
   [[ -z $point ]] || log "resuming after: $point (use --fresh to start over)"
   run_begins "${point:-start}"
   case $point in
-    written*)
-      STEP=planning
-      plan_phase "$repo" "${point#written }"
-      STEP=building
-      build_phase "$repo"
-      ;;
     built*)
       VERDICT=APPROVE
       ROUND=${point#built }
@@ -3807,9 +3785,9 @@ run_task() {
       STEP=building
       build_phase "$repo" resume
       ;;
-    *)
+    *) # from the start, or from the round a written plan waits for
       STEP=planning
-      plan_phase "$repo"
+      plan_phase "$repo" "${point#written }"
       STEP=building
       build_phase "$repo"
       ;;
@@ -3927,11 +3905,11 @@ cmd_stats() {
 }
 
 # stats_jq: the jq that sums the events up: a row a task, for the latest 20; the means per
-# finished task for each Factory version, which tell whether a change to Factory, its prompts
-# or its models helped; the guardrails that failed, and your latest notes, where what goes
-# wrong again and again shows. The two tables share their columns' widths, so that a version's
-# means line up under its tasks' rows; $color 1 paints them for a terminal, in bd's colours,
-# and a $width above 0 cuts each note to it.
+# finished task for each Factory version, which hint at whether a change to Factory, its
+# prompts or its models helped, though each version's are of other tasks; the guardrails that
+# failed, and your latest notes, where what goes wrong again and again shows. The two tables
+# share their columns' widths, so that a version's means line up under its tasks' rows; $color 1
+# paints them for a terminal, in bd's colours, and a $width above 0 cuts each note to it.
 stats_jq() {
   cat <<'JQ'
 def pad($n): tostring | if length < $n then . + " " * ($n - length) else . end;
@@ -4635,7 +4613,7 @@ main() {
   case $cmd in
     tasks | approve | reject | abort | stats | dialog-hook) ;; # these read no knob
     *)
-      for a in "$@"; do # the first non-flag argument usually names the repo (task_args finds it in a worktree)
+      for a in "$@"; do # the first non-flag argument names the repo, or a worktree of it (check)
         if [[ $a != --* ]]; then
           load_repo_env "$a"
           break
