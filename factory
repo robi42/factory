@@ -1861,8 +1861,8 @@ regate() { gate_then_guards "$1" "$2" || die "gate or guardrails fail on the tip
 # -------------------------------------------------------------------- pr ----
 # rebase_in_progress worktree: 0 while a rebase is under way there
 rebase_in_progress() {
-  [[ -d $(git -C "$1" rev-parse --path-format=absolute --git-path rebase-merge) ||
-  -d $(git -C "$1" rev-parse --path-format=absolute --git-path rebase-apply) ]]
+  [[ -d $(git -C "$1" rev-parse --path-format=absolute --git-path rebase-merge)
+    || -d $(git -C "$1" rev-parse --path-format=absolute --git-path rebase-apply) ]]
 }
 
 # rebase_onto_base builder-agent: rebase the branch onto origin's base before a PR, as Factory
@@ -2127,9 +2127,9 @@ Q
       | select(.isResolved | not)
       | select(copilot(.comments.nodes[0].author.login) and .comments.nodes[0].originalCommit.oid == \"$2\")
       | .id") || {
-    warn "could not list review threads"
-    return 0
-  }
+      warn "could not list review threads"
+      return 0
+    }
   for id in $ids; do
     if gh_wt api graphql -f query="$mutation" -F id="$id" >/dev/null; then
       n=$((n + 1))
@@ -2779,7 +2779,7 @@ no_terminal_hint() {
 pause_for_pane_reply() { sleep 5; }
 
 # role_of plan|build -> planner or builder
-role_of() { case $1 in plan) printf planner ;; *) printf builder ;; esac }
+role_of() { case $1 in plan) printf planner ;; *) printf builder ;; esac; }
 
 # key letter: an approval key, coloured by what it does for a human at a terminal: approving
 # green, revising and reviewing again yellow, aborting red
