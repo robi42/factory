@@ -2226,7 +2226,7 @@ You are the planner. Explore this repo, then write a short, specific implementat
 If the task changes how something looks, moves or responds on a screen, which no test judges, plan how the builder shows the result: a small script in this repo that saves pictures or timings of it, run on test data, added with the task where there is none.
 End the plan with one line, Protected paths: none, or Protected paths: and the paths the build must change, comma-separated and nothing else; once the human allows protected paths at approval, the build may change those and no others. Protected are these git pathspecs: $(protected_globs "$WT" | tr '\n' ' ')
 Do not write the code itself and do not change any file outside $RUN_DIR/; Factory checks.
-If the task is ambiguous in a way that would change the design, ask the human first with your AskUserQuestion tool (up to four questions, with options where they help); prefer a plan with stated assumptions when the ambiguity is minor.$([[ ! -s $TASK_STATE/decisions.md ]] || printf ' The human'"'"'s answers and decisions on this task so far are in %s; read them before asking again.' "$RUN_DIR/decisions.md")$(cut_rule)$(approval_rule plan)
+If the task is ambiguous in a way that would change the design, ask the human first with your AskUserQuestion tool (up to four questions, with options where they help, a long one in short paragraphs); prefer a plan with stated assumptions when the ambiguity is minor.$([[ ! -s $TASK_STATE/decisions.md ]] || printf ' The human'"'"'s answers and decisions on this task so far are in %s; read them before asking again.' "$RUN_DIR/decisions.md")$(cut_rule)$(approval_rule plan)
 $MEMORY
 Once the file is written, reply with its content as Markdown, not in a code block.
 P
@@ -2238,7 +2238,7 @@ cut_rule() {
   [[ $FACTORY_APPROVAL == ask ]] || return 0
   cat <<P
 
-If the task is several features in one, more than one careful review can take in, and they can be built and merged one after the other, ask the human first whether to cut it: one question of that tool, header "Cut task", naming the parts in order, options "Cut it" and "Keep it whole". If they agree, write each part as a task of its own, with all that concerns it, to $RUN_DIR/parts/1.md, 2.md and so on, its title on the first line. Then plan the first part only: once your turn ends, that part is this task, and Factory files the others.
+If the task is several features in one, more than one careful review can take in, and they can be built and merged one after the other, ask the human first whether to cut it: one question of that tool, header "Cut task", naming the parts in order, a line each, options "Cut it" and "Keep it whole". If they agree, write each part as a task of its own, with all that concerns it, to $RUN_DIR/parts/1.md, 2.md and so on, its title on the first line. Then plan the first part only: once your turn ends, that part is this task, and Factory files the others.
 P
 }
 
@@ -2305,7 +2305,7 @@ P
 # guard_ask_prompt: after a turn on the guardrails' findings that changed nothing they check
 guard_ask_prompt() {
   cat <<P
-Nothing the guardrails check has changed since. If only the human can settle it, as when a commit cannot be signed until they unlock the signer, ask them with your AskUserQuestion tool and finish the work once they have answered; else fix it now. Reply with just DONE.
+Nothing the guardrails check has changed since. If only the human can settle it, as when a commit cannot be signed until they unlock the signer, ask them with your AskUserQuestion tool, a long question in short paragraphs, and finish the work once they have answered; else fix it now. Reply with just DONE.
 P
 }
 
@@ -2469,12 +2469,13 @@ P
 # gate_dialog_prompt role [paths [said]]: the approval dialog the agent is to show. Its header
 # tells the hook Factory's dialog from the agent's own questions, and its labels are the hook's
 # choices; the plan's waiver names in its description the paths it allows, the ones the plan
-# names. The question begins with what Factory has to say: how the plan's last review went
-# (plan_verdicts), or where the pictures of the build are.
+# names. The question begins with what Factory has to say, in a paragraph of its own: how the
+# plan's last review went (plan_verdicts), or where the pictures of the build are.
 gate_dialog_prompt() {
-  local options='"Approve" and "Abort"'
+  local options='"Approve" and "Abort"' said=${3:-}
+  said+=${said:+$'\n\n'}
   [[ $1 == build ]] || options="\"Approve\", \"Approve, allow protected paths\" (described as \"Allows the protected paths the plan names: ${2:-none}\"), \"Another review round\" (described as \"Both reviewers check the plan as it is now, until both approve\") and \"Abort\""
-  printf 'Ask the human with your AskUserQuestion tool: one question, header "fy %s", text "%sApprove the %s for %s, or type a note to have it revised?", options %s, in that order. Factory takes the answer from the dialog itself, so do not act on it or run anything; once it is answered or dismissed, reply with just DONE.' "$1" "${3:+$3. }" "$1" "$TASK_ID" "$options"
+  printf 'Ask the human with your AskUserQuestion tool: one question, header "fy %s", text "%sApprove the %s for %s, or type a note to have it revised?", options %s, in that order. Factory takes the answer from the dialog itself, so do not act on it or run anything; once it is answered or dismissed, reply with just DONE.' "$1" "$said" "$1" "$TASK_ID" "$options"
 }
 
 # ----------------------------------------------------------- human gates ----
@@ -2693,9 +2694,9 @@ show_dialog() {
   if [[ $1 == plan ]]; then
     named=$(protected_named "$3/plan.md" | listed)
     said=$(plan_verdicts "$3")
-    said=${said:+Plan $said}
+    said=${said:+Plan $said.}
   elif [[ -n $(looks "$3") ]]; then
-    said="Pictures or timings of the result are in $3/look"
+    said="Pictures or timings of the result are in"$'\n'"$3/look"
   fi
   out=$(herdr agent prompt "$2" "$(gate_dialog_prompt "$1" "$named" "$said")" 2>&1) \
     || warn "$2: no approval dialog: $(herr_msg "$out")"
@@ -4324,7 +4325,8 @@ task_args() {
 # tool call (asking), which goes as the dialog closes. The answer to Factory's approval dialog
 # goes to the gate as approve, reject or abort would send it; any other answer goes into the
 # task's decisions. One to the planner's question whether to cut the task (cut_rule) that is
-# not a no is marked for cut_task as well.
+# not a no is marked for cut_task as well. The answers go by the question's text, looked up as
+# it came: in a variable it would lack a line break it ends in, and its answer would be lost.
 cmd_dialog_hook() {
   local role=$1 TASK_ID=$2 dir=$3 TASK_STATE=$4 in event n i header q a notes topic # the hook's task alone
   in=$(cat)
@@ -4348,8 +4350,8 @@ cmd_dialog_hook() {
   for ((i = 0; i < n; i++)); do
     header=$(jq -r --argjson i "$i" '.tool_input.questions[$i].header // ""' <<<"$in")
     q=$(jq -r --argjson i "$i" '.tool_input.questions[$i].question' <<<"$in")
-    a=$(jq -r --arg q "$q" '.tool_response.answers[$q] // ""' <<<"$in")
-    notes=$(jq -r --arg q "$q" '.tool_response.annotations[$q].notes // ""' <<<"$in")
+    a=$(jq -r --argjson i "$i" '.tool_response.answers[.tool_input.questions[$i].question] // ""' <<<"$in")
+    notes=$(jq -r --argjson i "$i" '.tool_response.annotations[.tool_input.questions[$i].question].notes // ""' <<<"$in")
     topic=${header,,}
     case $topic in
       "fy plan" | "fy build")

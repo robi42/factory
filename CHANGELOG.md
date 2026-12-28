@@ -41,6 +41,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   the middle of a run. On Plus, Pro and Business OpenAI includes three times the usage for
   it, at the same price per token. `FACTORY_REVIEW_MODEL` still overrides it. A rerun
   restarts a live reviewer on the new model, its session kept.
+- An agent's long question stood in its dialog as one block of text, up to a thousand
+  characters of it. The agents now set it in short paragraphs, and name the parts of a task
+  to cut on a line each.
 - The README sent new users to herdr.dev, which now leads with Herdr's desktop app. That
   app does not provide the `herdr` command Factory drives, so Factory would stop with
   "missing prerequisite: herdr". The README now names Herdr TUI, the terminal app, and

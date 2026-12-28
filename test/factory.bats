@@ -1035,7 +1035,7 @@ P
   touch -t 202001010000 "$TMP"/plan-review-1*.md
   run human_gate plan planner "$TMP" <<<"a"
   [ "$status" -eq 0 ]
-  grep -qF 'text "Plan review round 1: reviewer approved, builder objected; the plan changed since, not reviewed again. Approve the plan for toy-1, or' "$TMP/herdr.log"
+  [[ $(<"$TMP/herdr.log") == *$'text "Plan review round 1: reviewer approved, builder objected; the plan changed since, not reviewed again.\n\nApprove the plan for toy-1, or'* ]]
 }
 
 @test "approval dialog: none for an agent that runs without its hooks, as Herdr restores agents" {
@@ -1245,7 +1245,8 @@ P
   make_repo
   task_worktree
   local run="$TMP/wt-9/.factory/run" opts='[{"label":"Approve"},{"label":"Approve, allow protected paths"},{"label":"Another review round"},{"label":"Abort"}]'
-  local q="Approve the plan for toy-9, or type a note to have it revised?"
+  # a question in paragraphs, as Factory words its own, and with a line break at its end
+  local q=$'Plan review round 1: reviewer approved, builder approved.\n\nApprove the plan for toy-9, or type a note to have it revised?\n'
   local st
   st=$(task_state "$REPO" toy-9) # where the commands answer a waiting run
   mkdir -p "$st"
@@ -1264,15 +1265,15 @@ P
   CWD=$TMP/wt-9/src dialog Format "Which format?" '[{"label":"CSV"},{"label":"JSON"}]' CSV "keep the header" | cmd_dialog_hook plan toy-9 "$run" "$st"
   [ ! -e "$run/asking-plan" ]
   [ "$(cat "$TMP/recorded")" = "the planner asked: Which format? Answer: CSV Notes: keep the header" ]
-  dialog Format "Which?" '[{"label":"CSV"}]' "(notes only)" "either works" | cmd_dialog_hook plan toy-9 "$run" "$st"
+  dialog Format $'Which?\n' '[{"label":"CSV"}]' "(notes only)" "either works" | cmd_dialog_hook plan toy-9 "$run" "$st"
   [ "$(tail -1 "$TMP/recorded")" = "the planner asked: Which? Answer: (no option) Notes: either works" ]
   [ ! -e "$st/cut" ]
   # whether to cut the task: a yes, in the option's words or the human's own, is marked for
   # cut_task; a no takes the mark away
   local cut='[{"label":"Cut it"},{"label":"Keep it whole"}]'
-  dialog "Cut task" "Cut it into selecting and sharing?" "$cut" "Cut it" | cmd_dialog_hook plan toy-9 "$run" "$st"
+  dialog "Cut task" $'Two parts:\n\n1. selecting\n2. sharing\n\nCut it?\n' "$cut" "Cut it" | cmd_dialog_hook plan toy-9 "$run" "$st"
   [ -e "$st/cut" ]
-  [ "$(tail -1 "$TMP/recorded")" = "the planner asked: Cut it into selecting and sharing? Answer: Cut it" ]
+  [[ $(<"$TMP/recorded") == *$'\nthe planner asked: Two parts:\n\n1. selecting\n2. sharing\n\nCut it? Answer: Cut it' ]]
   dialog "Cut task" "Cut it?" "$cut" "Keep it whole" | cmd_dialog_hook plan toy-9 "$run" "$st"
   [ ! -e "$st/cut" ]
   dialog "Cut task" "Cut it?" "$cut" "yes, but sharing first" | cmd_dialog_hook plan toy-9 "$run" "$st"
@@ -2324,9 +2325,9 @@ IN
   [[ $(builder_plan_review_prompt 1) == *"plan-review-1-build.md"*"two lines: PLAN REVIEW round 1, then VERDICT"*"reply with its content as Markdown, not in a code block"* ]]
   [[ $(plan_prompt) == *"reply with its content as Markdown, not in a code block"* ]]
   # the planner asks in its own dialog; the approvals are the human's, in Factory's dialog or typed
-  [[ $(plan_prompt) == *"ask the human first with your AskUserQuestion tool"*"The human approves, revises or aborts the plan in the dialog Factory has you show, or with !fy approve (--allow-protected"*"!fy reject '<note>' or !fy abort; never run these, and when the human tells you such a thing in words, tell them which to type."* ]]
+  [[ $(plan_prompt) == *"ask the human first with your AskUserQuestion tool (up to four questions, with options where they help, a long one in short paragraphs)"*"The human approves, revises or aborts the plan in the dialog Factory has you show, or with !fy approve (--allow-protected"*"!fy reject '<note>' or !fy abort; never run these, and when the human tells you such a thing in words, tell them which to type."* ]]
   # it offers to cut a task of several features, where a human is there to agree
-  [[ $(plan_prompt) == *'If the task is several features in one'*'header "Cut task"'*'options "Cut it" and "Keep it whole"'*"to .factory/run/parts/1.md, 2.md and so on"*"Then plan the first part only: once your turn ends, that part is this task, and Factory files the others."$'\n'* ]]
+  [[ $(plan_prompt) == *'If the task is several features in one'*'header "Cut task", naming the parts in order, a line each, options "Cut it" and "Keep it whole"'*"to .factory/run/parts/1.md, 2.md and so on"*"Then plan the first part only: once your turn ends, that part is this task, and Factory files the others."$'\n'* ]]
   [[ $(FACTORY_APPROVAL=auto plan_prompt) != *"Cut task"* ]]
   [[ $(plan_prompt) != *"decisions.md"* ]]
   mkdir -p "$TASK_STATE"
@@ -2337,6 +2338,8 @@ IN
   [[ $(build_prompt) == *"The human approves, revises or aborts the build in the dialog Factory has you show, or with !fy approve, !fy reject '<note>' or !fy abort; never run these, and when the human tells you such a thing in words, tell them which to type."* ]]
   [[ $(gate_dialog_prompt plan) == *'header "fy plan", text "Approve the plan for toy-1, or type a note to have it revised?", options "Approve", "Approve, allow protected paths" (described as "Allows the protected paths the plan names: none"), "Another review round" (described as "Both reviewers check the plan as it is now, until both approve") and "Abort", in that order'*"do not act on it or run anything"* ]]
   [[ $(gate_dialog_prompt build) == *'header "fy build"'*'options "Approve" and "Abort", in that order'* ]]
+  # so does the builder, about what only the human can settle
+  [[ $(guard_ask_prompt) == *"ask them with your AskUserQuestion tool, a long question in short paragraphs, and finish the work once they have answered; else fix it now."* ]]
   [[ $(plan_fix_prompt 1) == *"reply with the plan's content"* ]]
   [[ $(plan_note_prompt "split it") == *"Reply with the content of plan-changes.md"* ]]
   [[ $(revise_prompt 1) == *"content of response-1.md if you wrote it, else with just DONE"* ]]
@@ -2380,7 +2383,7 @@ IN
   asking() { return 1; }
   printf '{}' >"$run/hooks-build.json"
   show_dialog build builder "$run"
-  grep -qF "header \"fy build\", text \"Pictures or timings of the result are in $run/look. Approve the build for toy-1, or type a note" "$TMP/herdr.log"
+  [[ $(<"$TMP/herdr.log") == *$'header "fy build", text "Pictures or timings of the result are in\n'"$run/look"$'\n\nApprove the build for toy-1, or type a note'* ]]
   rm -r "$run/look"
   : >"$TMP/herdr.log"
   show_dialog build builder "$run"
