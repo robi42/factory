@@ -2974,20 +2974,62 @@ IN
   [[ $output == *"unknown flag: --nope"* ]]
 }
 
-@test "copilot_comments_of: the bot's comments on one commit, as file:line: body" {
-  run copilot_comments_of abc123 <<'JSON'
-[
-  {"user":{"login":"Copilot"},"commit_id":"abc123","original_commit_id":"abc123","path":"hello.py","line":7,"body":"Use f-strings\r\nhere."},
-  {"user":{"login":"copilot-pull-request-reviewer[bot]"},"commit_id":"abc123","original_commit_id":"old111","path":"hello.py","line":1,"body":"carried along from an earlier review"},
-  {"user":{"login":"human"},"commit_id":"abc123","original_commit_id":"abc123","path":"hello.py","line":2,"body":"human"},
-  {"user":{"login":"copilot-pull-request-reviewer[bot]"},"commit_id":"abc123","original_commit_id":"abc123","path":"test_hello.py","line":null,"original_line":9,"body":"Missing case"}
-]
+@test "copilot_threads and copilot_comments: Copilot's threads still open, on whatever commit, as file:line: body" {
+  WT=$TMP
+  gh() { cat "$TMP/threads.json"; }
+  cat >"$TMP/threads.json" <<'JSON'
+{"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+  {"id": "open", "isResolved": false, "isOutdated": false, "path": "hello.py", "line": 7, "originalLine": 5, "comments": {"nodes": [
+    {"body": "Use f-strings\r\nhere.", "author": {"__typename": "Bot", "login": "copilot-pull-request-reviewer"}}]}},
+  {"id": "on the whole file", "isResolved": false, "isOutdated": false, "path": "test_hello.py", "line": null, "originalLine": null, "comments": {"nodes": [
+    {"body": "Missing case", "author": {"__typename": "Bot", "login": "copilot-pull-request-reviewer"}}]}},
+  {"id": "resolved", "isResolved": true, "isOutdated": false, "path": "a.py", "line": 1, "originalLine": 1, "comments": {"nodes": [
+    {"body": "x", "author": {"__typename": "Bot", "login": "copilot-pull-request-reviewer"}}]}},
+  {"id": "on code changed since", "isResolved": false, "isOutdated": true, "path": "b.py", "line": null, "originalLine": 4, "comments": {"nodes": [
+    {"body": "Off by one", "author": {"__typename": "Bot", "login": "copilot-pull-request-reviewer"}}]}},
+  {"id": "a human's own", "isResolved": false, "isOutdated": false, "path": "d.py", "line": 1, "originalLine": 1, "comments": {"nodes": [
+    {"body": "x", "author": {"__typename": "User", "login": "human"}}]}},
+  {"id": "a person under the bot's name", "isResolved": false, "isOutdated": false, "path": "e.py", "line": 1, "originalLine": 1, "comments": {"nodes": [
+    {"body": "x", "author": {"__typename": "User", "login": "copilot-pull-request-reviewer"}}]}},
+  {"id": "another bot", "isResolved": false, "isOutdated": false, "path": "f.py", "line": 1, "originalLine": 1, "comments": {"nodes": [
+    {"body": "x", "author": {"__typename": "Bot", "login": "copilot-swe-agent"}}]}},
+  {"id": "a deleted account's", "isResolved": false, "isOutdated": false, "path": "g.py", "line": 1, "originalLine": 1, "comments": {"nodes": [
+    {"body": "x", "author": null}]}},
+  {"id": "nothing of it shown", "isResolved": false, "isOutdated": false, "path": "h.py", "line": 1, "originalLine": 1, "comments": {"nodes": []}}
+]}}}}}
 JSON
+  run copilot_threads 7
+  [ "$status" -eq 0 ]
+  [ "$(jq -c 'map(.id)' <<<"$output")" = '["open","on the whole file","on code changed since"]' ]
+  run copilot_comments <<<"$output"
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "hello.py:7: Use f-strings" ]
   [ "${lines[1]}" = "    here." ]
-  [ "${lines[2]}" = "test_hello.py:9: Missing case" ]
-  [ "${#lines[@]}" -eq 3 ]
+  [ "${lines[2]}" = "test_hello.py:?: Missing case" ]
+  [ "${lines[3]}" = "b.py:4: (the code has changed since) Off by one" ]
+  [ "${#lines[@]}" -eq 4 ]
+  run copilot_comments <<<'[]'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  # threads that could not be read are not taken for none
+  gh() { printf '{"data": {"repository": {"pullRequest": null}}}\n'; }
+  run copilot_threads 7
+  [ "$status" -ne 0 ]
+}
+
+@test "copilot_reviewed and copilot_verdict_of: an account whose login only looks like Copilot's is not the reviewer" {
+  WT=$TMP
+  gh() { printf '[{"user": {"login": "%s"}, "commit_id": "abc123", "body": "### 🟢 Approval recommended"}]\n' "$LOGIN"; }
+  LOGIN='copilot-x'
+  run copilot_reviewed 7 abc123
+  [ "$status" -eq 1 ]
+  run copilot_verdict_of abc123 <<<"$(gh)"
+  [ -z "$output" ]
+  LOGIN='copilot-pull-request-reviewer[bot]'
+  run copilot_reviewed 7 abc123
+  [ "$status" -eq 0 ]
+  run copilot_reviewed 7 def456
+  [ "$status" -eq 1 ]
 }
 
 @test "copilot_verdict_of: the verdict line of the latest review of a commit" {
@@ -6072,14 +6114,13 @@ SH
   copilot_wait() { :; }
   copilot_reviews() { printf '[]'; }
   copilot_verdict_of() { printf 'Changes recommended'; }
-  copilot_comments() { printf 'run.sh:1: use set -e\n'; }
+  copilot_threads() { printf '[{"id": "T1", "path": "run.sh", "line": 1, "comments": {"nodes": [{"body": "use set -e"}]}}]'; }
   ask() { printf 'set -e would end the script on its first grep\n' >"$REPO/.factory/run/copilot-1-response.md"; }
   copilot_reply() { printf 'replied round %s on %s\n' "$2" "${3:-no commit}"; }
-  copilot_resolve() { printf 'resolved %s\n' "$2"; }
+  copilot_resolve() { printf 'resolved %s\n' "$(jq -r '.[].id' <<<"$1")"; }
   run copilot_loop builder https://example.invalid/pull/7
   [ "$status" -eq 1 ]
-  sha=$(git -C "$REPO" rev-parse HEAD)
-  [[ $output == *"replied round 1 on no commit"*"resolved $sha"* ]]
+  [[ $output == *"replied round 1 on no commit"*"resolved T1"* ]]
   [[ $output != *"round 2"* ]]
   rc=0
   copilot_loop builder https://example.invalid/pull/7 >/dev/null || rc=$?
@@ -6095,6 +6136,69 @@ SH
   copilot_loop builder https://example.invalid/pull/7 >/dev/null || rc=$?
   [ "$rc" -eq 1 ]
   [ "$COPILOT_NOTE" = "the builder neither changed anything nor answered Copilot's round 1" ]
+}
+
+@test "copilot_loop: a comment that a review of an earlier commit left open reaches the builder with the new ones, and is resolved after the push" {
+  make_repo
+  on_work_branch
+  mkdir -p "$REPO/.factory/run"
+  FACTORY_COPILOT_ROUNDS=3
+  VERDICT="🟡 Changes recommended"
+  # GitHub, with pull request 7: Copilot has reviewed the head, and two of its threads are open,
+  # one from a review asked for by hand between two runs, on a commit before the head
+  printf 'earlier\nnew\n' >"$TMP/open"
+  gh() {
+    local last=${*: -1}
+    case "$*" in
+      *requested_reviewers*) printf 'requested\n' >>"$TMP/requested" ;;
+      *"/pulls/7/reviews") jq -n --arg sha "$(git -C "$REPO" rev-parse HEAD)" --arg verdict "$VERDICT" \
+        '[{user: {login: "copilot-pull-request-reviewer[bot]"}, commit_id: $sha, body: "### \($verdict)\n\nSee below."}]' ;;
+      *resolveReviewThread*)
+        awk -v id="${last#id=}" '$0 != id' "$TMP/open" >"$TMP/left"
+        mv "$TMP/left" "$TMP/open"
+        ;;
+      *reviewThreads*) jq -nR '[inputs | {id: ., isResolved: false, isOutdated: false, path: "\(.).sh", line: 3,
+        comments: {nodes: [{body: "fix \(.)", author: {__typename: "Bot", login: "copilot-pull-request-reviewer"}}]}}]
+        | {data: {repository: {pullRequest: {reviewThreads: {nodes: .}}}}}' "$TMP/open" ;;
+      "pr comment "*) printf '%s\n' "$*" >>"$TMP/replies" ;;
+    esac
+  }
+  ask() { # the builder: what it was handed, then a commit
+    cat "$REPO/.factory/run/copilot-1.md" >>"$TMP/handed"
+    printf 'echo fixed\n' >"$REPO/run.sh"
+    git -C "$REPO" commit -qam fix
+  }
+  GATE=.factory/gate
+  gate_then_guards() { :; }
+  push_gated() { :; }
+  copilot_loop builder https://example.invalid/pull/7
+  [ "$(<"$TMP/handed")" = "earlier.sh:3: fix earlier"$'\n'"new.sh:3: fix new" ]
+  [[ $(<"$TMP/replies") == *"Addressed Copilot review round 1 in "*"- earlier.sh:3"*"- new.sh:3"* ]]
+  [ ! -s "$TMP/open" ]
+  # the next review found nothing more, so that nothing is open ends the loop
+  [ "$(grep -c '' "$TMP/requested")" -eq 2 ]
+  [ "$COPILOT_NOTE" = "Copilot: 🟡 Changes recommended: See below." ]
+  # one that recommends approval leaves what is open as it is
+  printf 'earlier\n' >"$TMP/open"
+  VERDICT="🟢 Approval recommended"
+  copilot_loop builder https://example.invalid/pull/7
+  [ "$COPILOT_NOTE" = "Copilot: 🟢 Approval recommended, 1 nit(s) left open" ]
+  [ "$(<"$TMP/open")" = earlier ]
+  [ "$(grep -c '' "$TMP/handed")" -eq 2 ]
+}
+
+@test "copilot_loop: threads GitHub does not give are not taken for a clean review" {
+  make_repo
+  on_work_branch
+  FACTORY_COPILOT_ROUNDS=3
+  copilot_request() { :; }
+  copilot_wait() { :; }
+  copilot_reviews() { printf '[]'; }
+  gh() { return 1; }
+  rc=0
+  copilot_loop builder https://example.invalid/pull/7 || rc=$?
+  [ "$rc" -eq 1 ]
+  [[ $COPILOT_NOTE == "could not read Copilot's review of "* ]]
 }
 
 @test "comment_count and copilot_reviews: a comment's further lines count for nothing; every page of the reviews is read" {
@@ -6118,7 +6222,7 @@ SH
   copilot_wait() { :; }
   copilot_reviews() { printf '[]'; }
   copilot_verdict_of() { printf 'Changes recommended'; }
-  copilot_comments() { printf 'run.sh:1: use set -e\n'; }
+  copilot_threads() { printf '[{"id": "T1", "path": "run.sh", "line": 1, "comments": {"nodes": [{"body": "use set -e"}]}}]'; }
   ask() { printf 'set -e\necho hi\n' >"$REPO/run.sh"; } # its commit refused by a locked signer
   GATE=.factory/gate
   run_gate() { printf 'gate ran\n'; }

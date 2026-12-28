@@ -292,14 +292,15 @@ With `--pr` (or `FACTORY_PR=1`) an approved branch is first rebased onto origin'
 branch, the builder resolving any conflicts and the gate and guardrails running again if
 the rebase changed anything, then pushed and a pull request opened with `gh`: the task as
 summary, the checks as a list, the plan folded away. By default Factory then requests a
-GitHub Copilot code review, hands its comments to the builder, gates, pushes, posts one
-summary comment and resolves the threads it addressed, and asks again, up to
-`FACTORY_COPILOT_ROUNDS` times, until a review of the head commit is clean or recommends
-approval (its nits left open), or until the builder answers a round without changing
-anything. Copilot never approves formally, only in its review text. Fixes that do not
-reach the pull request, left uncommitted when the signer was locked, or failing the gate,
-hand the task over instead of closing it; `fy pr` checks and pushes them once they are
-committed. `--no-copilot` (or `FACTORY_COPILOT=0`) turns it off.
+GitHub Copilot code review, hands the builder every Copilot comment still open, those of
+earlier reviews too, gates, pushes, posts one summary comment and resolves the threads it
+addressed, and asks again, up to `FACTORY_COPILOT_ROUNDS` times, until a review of the
+head commit is clean or recommends approval (its nits left open), or until the builder
+answers a round without changing anything. Copilot never approves formally, only in its
+review text. Fixes that do not reach the pull request, left uncommitted when the signer
+was locked, or failing the gate, hand the task over instead of closing it; `fy pr` checks
+and pushes them once they are committed. `--no-copilot` (or `FACTORY_COPILOT=0`) turns it
+off.
 
 A run with `--pr` checks at its start, before it claims a bead, that origin takes a push
 without a prompt (a dry-run push, which sends nothing), so that a missing credential stops

@@ -2025,14 +2025,14 @@ unpushed() {
 
 # --------------------------------------------------------------- copilot ----
 # GitHub Copilot code review never approves formally; its review body carries a verdict heading
-# such as "### 🟢 Approval recommended", below an overview header in newer reviews, and its
-# inline comments are posted by the user "Copilot". Done means: the review of the head commit
-# recommends approval, or has no comments.
-# COPILOT_JQ: jq's copilot(login), a login of the Copilot reviewer, which reviews as
-# copilot-pull-request-reviewer[bot] and comments as Copilot; and review_lines(sha), the lines
-# of the body of its latest review of that commit, from the reviews
-COPILOT_JQ="def copilot(\$login): (\$login // \"\") | ascii_downcase | startswith(\"copilot\");
-def review_lines(\$sha): [.[] | select(copilot(.user.login) and .commit_id == \$sha)] | last | (.body // \"\") | split(\"\\n\");"
+# such as "### 🟢 Approval recommended", below an overview header in newer reviews, and each of
+# its inline comments opens a review thread. Done means: the review of the head commit
+# recommends approval, or no thread of Copilot's is open.
+# COPILOT_JQ: jq's reviews_of(sha), Copilot's reviews of that commit among those given, by the
+# login Factory requests them from, which is no person's, since GitHub allows those no brackets;
+# and review_lines(sha), the lines of the body of the latest of them
+COPILOT_JQ="def reviews_of(\$sha): [.[] | select(.user.login == \"$COPILOT_BOT\" and .commit_id == \$sha)];
+def review_lines(\$sha): reviews_of(\$sha) | last | (.body // \"\") | split(\"\\n\");"
 
 # copilot_request pr-number
 copilot_request() {
@@ -2045,7 +2045,7 @@ copilot_reviews() { gh_wt api --paginate "repos/{owner}/{repo}/pulls/$1/reviews"
 # copilot_reviewed pr-number sha: 0 once Copilot reviewed that commit
 copilot_reviewed() {
   local n
-  n=$(copilot_reviews "$1" | jq --arg sha "$2" "$COPILOT_JQ"'[.[] | select(copilot(.user.login) and .commit_id == $sha)] | length')
+  n=$(copilot_reviews "$1" | jq --arg sha "$2" "$COPILOT_JQ"'reviews_of($sha) | length')
   [[ ${n:-0} -gt 0 ]]
 }
 
@@ -2053,15 +2053,35 @@ copilot_reviewed() {
 # most; its review takes minutes, so every 30 s is often enough
 copilot_wait() { poll $((COPILOT_WAIT_S / 30 + 1)) 30 copilot_reviewed "$1" "$2"; }
 
-# copilot_comments_of sha: the REST comments JSON on stdin as "path:line: body" lines, for Copilot's
-# comments made on that commit. GitHub moves commit_id along with the head while a commented
-# line survives; original_commit_id stays.
-copilot_comments_of() {
-  jq -r --arg sha "$1" "$COPILOT_JQ"'
-    .[] | select(copilot(.user.login) and .original_commit_id == $sha) | "\(.path):\(.line // .original_line // "?"): \(.body | gsub("\r"; "") | gsub("\n"; "\n    "))"'
+# copilot_threads pr-number -> the review threads Copilot began that are still open, as a JSON
+# array, from the pull request's last 100, the newest. On whatever commit: a review you asked
+# for between two runs, or one whose round was handed over, is on an earlier commit by the next
+# round, and Copilot does not raise again what it has an open thread for, on code changed since
+# or not; its next review only lists it in its text. GraphQL gives a bot's login without its
+# [bot], so a person could have the same: the type tells them apart.
+copilot_threads() {
+  local query
+  query=$(
+    cat <<'Q'
+query($owner: String!, $repo: String!, $pr: Int!) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $pr) {
+    reviewThreads(last: 100) { nodes { id isResolved isOutdated path line originalLine
+      comments(first: 1) { nodes { body author { __typename login } } } } } } } }
+Q
+  )
+  gh_wt api graphql -F owner='{owner}' -F repo='{repo}' -F pr="$1" -f query="$query" \
+    | jq --arg bot "${COPILOT_BOT%"[bot]"}" '[.data.repository.pullRequest.reviewThreads.nodes[]
+      | select(.isResolved | not)
+      | select(.comments.nodes[0].author | .__typename == "Bot" and .login == $bot)]'
 }
 
-# comment_count: how many comments copilot_comments_of's lines on stdin hold: each starts a line,
+# copilot_comments: copilot_threads' JSON on stdin as "path:line: body" lines, a body's further
+# lines indented; one on code changed since says so, as its line may be the one of back then
+copilot_comments() {
+  jq -r '.[] | "\(.path):\(.line // .originalLine // "?"): \(if .isOutdated then "(the code has changed since) " else "" end)\(.comments.nodes[0].body | gsub("\r"; "") | gsub("\n"; "\n    "))"'
+}
+
+# comment_count: how many comments copilot_comments' lines on stdin hold: each starts a line,
 # and its body's further lines are indented under it
 comment_count() { grep -c '^[^ ]'; }
 
@@ -2075,11 +2095,6 @@ copilot_verdict_of() {
 copilot_summary_of() {
   jq -r --arg sha "$1" "$COPILOT_JQ"'review_lines($sha)
     | (map(startswith("### ")) | index(true)) as $i | if $i == null then "" else (.[$i + 1:] | map(select(length > 0)) | (.[0] // "")) end | select(startswith("<") | not)'
-}
-
-# copilot_comments pr-number sha
-copilot_comments() {
-  gh_wt api --paginate "repos/{owner}/{repo}/pulls/$1/comments" | copilot_comments_of "$2"
 }
 
 # copilot_reply_body round sha comments-file response-file -> one pull request comment for the
@@ -2105,32 +2120,16 @@ copilot_reply() {
   gh_wt pr comment "$1" --body "$body" >/dev/null || warn "could not post the reply to Copilot's round $2 on the pull request"
 }
 
-# copilot_resolve pr-number sha: resolve Copilot's review threads that start on that commit,
-# among the pull request's last 100, which are the newest: those of this round's review
+# copilot_resolve threads: resolve the review threads a round handed over, as copilot_threads
+# gave them
 copilot_resolve() {
-  local ids id query mutation n=0
-  query=$(
-    cat <<'Q'
-query($owner: String!, $repo: String!, $pr: Int!) {
-  repository(owner: $owner, name: $repo) { pullRequest(number: $pr) {
-    reviewThreads(last: 100) { nodes { id isResolved
-      comments(first: 1) { nodes { author { login } originalCommit { oid } } } } } } } }
-Q
-  )
+  local id mutation n=0
   mutation=$(
     cat <<'Q'
 mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }
 Q
   )
-  ids=$(gh_wt api graphql -F owner='{owner}' -F repo='{repo}' -F pr="$1" -f query="$query" \
-    --jq "$COPILOT_JQ .data.repository.pullRequest.reviewThreads.nodes[]
-      | select(.isResolved | not)
-      | select(copilot(.comments.nodes[0].author.login) and .comments.nodes[0].originalCommit.oid == \"$2\")
-      | .id") || {
-      warn "could not list review threads"
-      return 0
-    }
-  for id in $ids; do
+  for id in $(jq -r '.[].id' <<<"$1"); do
     if gh_wt api graphql -f query="$mutation" -F id="$id" >/dev/null; then
       n=$((n + 1))
     else
@@ -2140,10 +2139,11 @@ Q
   ((n == 0)) || log "resolved $n Copilot thread(s)"
 }
 
-# copilot_loop builder-agent pr-url: request reviews and act on their comments until a review has
-# none or recommends approval, FACTORY_COPILOT_ROUNDS at most; COPILOT_NOTE says how it ended
+# copilot_loop builder-agent pr-url: request reviews and act on Copilot's comments until none is
+# open or a review recommends approval, FACTORY_COPILOT_ROUNDS at most; COPILOT_NOTE says how it
+# ended
 copilot_loop() {
-  local agent=$1 url=$2 n sha round=1 reviews comments verdict
+  local agent=$1 url=$2 n sha round=1 reviews threads comments verdict
   n=${url##*/}
   while ((round <= FACTORY_COPILOT_ROUNDS)); do
     sha=$(git -C "$WT" rev-parse HEAD)
@@ -2157,7 +2157,7 @@ copilot_loop() {
       return 1
     }
     if ! reviews=$(copilot_reviews "$n") || ! verdict=$(copilot_verdict_of "$sha" <<<"$reviews") \
-      || ! comments=$(copilot_comments "$n" "$sha"); then
+      || ! threads=$(copilot_threads "$n") || ! comments=$(copilot_comments <<<"$threads"); then
       COPILOT_NOTE="could not read Copilot's review of ${sha:0:7}"
       return 1
     fi
@@ -2194,7 +2194,7 @@ copilot_loop() {
         return 1
       fi
       copilot_reply "$n" "$round"
-      copilot_resolve "$n" "$sha"
+      copilot_resolve "$threads"
       COPILOT_NOTE="Copilot's comments answered without changes"
       return 1
     fi
@@ -2207,7 +2207,7 @@ copilot_loop() {
       return 1
     }
     copilot_reply "$n" "$round" "$(git -C "$WT" rev-parse HEAD)"
-    copilot_resolve "$n" "$sha"
+    copilot_resolve "$threads"
     round=$((round + 1))
   done
   COPILOT_NOTE="Copilot rounds used up; the fixes of round $FACTORY_COPILOT_ROUNDS went unreviewed"

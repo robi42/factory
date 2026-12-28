@@ -75,6 +75,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A builder whose commit a locked signer refused told you so in words and ended its turn, and
   the task was handed over; the commit then often went in after all, in the turn for the
   memories. Factory now has the builder ask you in a dialog first, and wait for your answer.
+- A Copilot comment on an earlier commit never reached the builder, such as one from a review
+  you had asked for yourself between two runs: Factory read only those on the newest commit,
+  and the task ended as done with a finding nobody had seen. The builder now gets every
+  Copilot comment still open on the pull request; resolve one there to leave it as it is.
+- Any GitHub account whose login begins with "copilot" counted as the Copilot reviewer, so
+  on a public repo a stranger's review could reach the builder. Now only the reviewer
+  counts that Factory requests the review from.
 - The README added grep.app to Claude Code for one repo only, the one you were in when you
   ran its line, so the planner and the builder went without it in every other. The line now
   adds it for all of them: `claude mcp add --scope user --transport http grep_app
