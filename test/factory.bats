@@ -6792,6 +6792,14 @@ B
   [ "${lines[4]}" = '{"event":"guard","ok":0,"failed":"ungated"}' ]
 }
 
+@test "run_gate: a gate that reads its input finds none, and leaves what you type for Factory" {
+  fake_task
+  mkdir -p "$TMP/wt/.factory/run" "$TASK_STATE"
+  sleep() { return 1; }
+  { run_gate "$TMP/wt" '! read -r _' "$TMP/wt/.factory/run/gate-1.log" && read -r REPLY; } <<<typed 2>/dev/null
+  [ "$REPLY" = typed ]
+}
+
 @test "run_gate: the heartbeat's sleep, which outlives the gate, holds no pipe of Factory's output open" {
   fake_task
   mkdir -p "$TMP/wt/.factory/run" "$TASK_STATE"

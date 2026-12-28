@@ -1185,7 +1185,8 @@ run_gate() {
     done
   ) &
   beat=$!
-  (cd "$1" && bash -c "$2") >"$3" 2>&1 || rc=$?
+  # no input: a tool that asks, or watches, where it finds a terminal would never end
+  (cd "$1" && bash -c "$2") </dev/null >"$3" 2>&1 || rc=$?
   kill "$beat" 2>/dev/null || warn "the gate's heartbeat had stopped"
   metric gate label "${label%.log}" ok $((rc == 0)) secs "$(secs_since "$t0")"
   if ((rc == 0)); then
