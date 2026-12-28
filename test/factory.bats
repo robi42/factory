@@ -1396,6 +1396,12 @@ P
   [ "$(jq -sc 'map(.answer)' "$TMP/events.jsonl")" = '["approve","note"]' ] # as events too
 }
 
+@test "bd_note: a note bd does not take is told, and what comes after it goes on" {
+  run bash -c 'source "$1"; bd() { return 1; }; bd_note "$2" toy-1 "needs a human"; echo went on' _ "$BATS_TEST_DIRNAME/../factory" "$TMP"
+  [ "$status" -eq 0 ]
+  [[ $output == *"could not leave the note on toy-1"*"went on"* ]]
+}
+
 @test "in a task's worktree, as in an agent's pane, the commands take the task from there" {
   make_repo
   task_worktree
@@ -6131,7 +6137,11 @@ SH
   [ "$status" -eq 130 ]
   [[ $output == *"interrupted during building"*"continue with: factory run [flags] $TMP toy-1"* ]]
   [ "$(grep -c '' "$TMP/bd.log")" -eq 1 ]
-  grep -q "comment toy-1 Factory: interrupted during building" "$TMP/bd.log"
+  grep -q "comment toy-1 Factory: interrupted during building, workspace w9, worktree $TMP; continue with: " "$TMP/bd.log"
+  STEP=setup WS="" WT="" # before there is a workspace
+  run on_interrupt "$TMP"
+  [[ $output == *"interrupted during setup; continue with: factory run [flags] $TMP toy-1"* ]]
+  grep -q "comment toy-1 Factory: interrupted during setup; continue with: " "$TMP/bd.log"
   # a note that fails still ends the run with 130, which ends a queue, with errexit on as in a
   # run's trap (bats's run turns it off)
   run bash -c 'source "$1"; TASK_ID=toy-1 STEP=building WS=w9 WT=$2; bd() { return 1; }; on_interrupt "$2"' _ "$BATS_TEST_DIRNAME/../factory" "$TMP"

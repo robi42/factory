@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `fy queue` claimed every ready task in turn and left them all in progress where none could
   start: with Herdr's server down, from a checkout on no branch or, with `--pr`, on a branch
   that is not on origin. All three are now checked before a task is claimed.
+- A comment that bd did not take ended the run on the spot: a task that needed you sent no
+  toast, and an approved one stayed open with its pull request up. It is a warning now.
 - `--pr` ran the repo's pre-push hook as the run started, where Factory only checks that
   origin takes a push. The hook now runs for the push itself.
 

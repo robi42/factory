@@ -931,8 +931,9 @@ repo_of() {
   printf '%s' "$top"
 }
 
-# bd_note repo id text: a comment on the bead, tagged so it reads as Factory's in bd show
-bd_note() { bd -C "$1" comment "$2" "Factory: $3" >/dev/null; }
+# bd_note repo id text: a comment on the bead, tagged so it reads as Factory's in bd show. One
+# that fails is warned about: what its caller does next matters more.
+bd_note() { bd -C "$1" comment "$2" "Factory: $3" >/dev/null || warn "could not leave the note on $2"; }
 
 # is_bead_id word: 0 when the word reads as a bead id: letters and digits on either side of one
 # hyphen, and a child's numbers after dots (ab-x7k.1, as bd create --parent names it)
@@ -1030,7 +1031,7 @@ cut_task() {
   for id in $waiting; do
     bd -C "$1" dep add "$id" "$last" >/dev/null || warn "bd did not have $id wait for $last, the last part"
   done
-  bd_note "$1" "$TASK_ID" "cut, as you agreed: this is the first part, then come $(listed <"$TASK_STATE/cut"). It was: $was" \
+  bd -C "$1" comment "$TASK_ID" "Factory: cut, as you agreed: this is the first part, then come $(listed <"$TASK_STATE/cut"). It was: $was" >/dev/null \
     || die "bd did not take what $TASK_ID said before as a comment; rerun to go on with the cut"
   bd -C "$1" update "$TASK_ID" --title "$(part_title "$dir/1.md")" -d "$(part_text "$dir/1.md")" >/dev/null \
     || die "bd did not take the first part of $TASK_ID in $dir; rerun to go on with the cut"
@@ -3761,11 +3762,8 @@ on_interrupt() {
   trap - INT TERM
   run_end interrupted
   printf '\n' >&2
-  warn "interrupted during $STEP; workspace ${WS:-?} stays open, continue with: factory run [flags] $1 ${TASK_ID:-<bead-id>}"
-  if [[ -n ${TASK_ID:-} ]]; then
-    bd_note "$1" "$TASK_ID" "interrupted during $STEP. workspace ${WS:-?}, worktree ${WT:-?}; continue with: factory run [flags] $1 $TASK_ID" 2>/dev/null \
-      || warn "could not leave the note on $TASK_ID"
-  fi
+  warn "interrupted during $STEP${WS:+; workspace $WS stays open}; continue with: factory run [flags] $1 ${TASK_ID:-<bead-id>}"
+  [[ -z ${TASK_ID:-} ]] || bd_note "$1" "$TASK_ID" "interrupted during $STEP${WS:+, workspace $WS, worktree $WT}; continue with: factory run [flags] $1 $TASK_ID"
   exit 130
 }
 
