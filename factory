@@ -2641,10 +2641,7 @@ terminal_answer() {
       ! answered_in_pane || return "$NO_ANSWER"
       printf 'typing %s\n' "$$" >"$TASK_STATE/waiting" # the answer comes from this terminal now
       printf '%s note for the %s: ' "$TAG" "$(role_of "$role")" >&2
-      if ! read -r note; then
-        record_answer "$dir" "$role aborted"
-        return 3
-      fi
+      read -r note || printf '\n' >&2 # Ctrl-D ends the note, none if nothing was typed, but not the line
       if [[ -n $note ]]; then
         close_gate "$role" "$agent" "$dir"
         record_answer "$dir" "note on the $role: $note"

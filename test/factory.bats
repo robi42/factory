@@ -805,6 +805,14 @@ context_of() {
   [ "$status" -eq 0 ]
   [[ $output == *"a, p, r, v or b?"*"a, p, r, v or b?"*"gate while typing: typing"*"a, p, r, v or b?"*"gate after the note: plan"*"approved in a pane or with factory approve"* ]]
   [ "$(grep -c 'plan for toy-1' <<<"$output")" -eq 1 ]
+  # so does the end of input, Ctrl-D, in place of a note
+  run human_gate plan planner "$TMP" <<<r
+  [ "$status" -eq 0 ]
+  [[ $output == *"gate while typing: typing"*"gate after the note: plan"*"approved in a pane or with factory approve"* ]]
+  # it ends a note too, which counts as typed
+  run human_gate plan planner "$TMP" < <(printf 'r\nsplit the module')
+  [ "$status" -eq 0 ]
+  [[ $output == *"asked planner: The human reviewed"*"split the module"* ]]
   # a pane's answer that came in while the terminal waited for its key goes before that r
   read() { # every read in the script passes -r first
     if [[ $* == "-r -t "* && ! -e $TMP/seeded ]]; then
