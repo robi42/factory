@@ -43,6 +43,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   stalled one; a Codex limit whose message starts with "Try again at" had no known end; a
   repo without `.git/info/`, as from a git template of your own, could not start a task; and
   planning a task again failed on a folder that a reviewer had left in `.factory/run/`.
+- Some messages gave the wrong reason: every claim that bd refused read as a closed task, an
+  agent restarted for a changed setting as one that Herdr restored, and a mistyped repo as
+  one without an origin. And `fy check` ran the whole gate before it said that its base is
+  no commit.
+- `factory help` showed `FACTORY_GATE=<command>` also where you had set one. It now shows
+  your command, and lists the exit statuses of `run` and `next`.
 
 ## [0.3.6] - 2026-12-28
 

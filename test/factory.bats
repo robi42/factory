@@ -1100,7 +1100,7 @@ P
   }
   run human_gate plan planner "$TMP" <<<"a"
   [ "$status" -eq 0 ]
-  [[ $output == *"planner runs without its dialog hooks: no approval dialog in its pane; answer here or with fy"* ]]
+  [[ $output == *"planner runs without its dialog hooks: no approval dialog in its pane; answer here or with factory approve"* ]]
   [[ $output != *"after Esc on its dialog"* ]]
   [ "$(grep -c '^agent prompt' "$TMP/herdr.log")" -eq 0 ]
   [ ! -e "$TMP/hooks-plan.json" ]
@@ -2217,6 +2217,17 @@ IN
   run guard_check "$TMP/wt-9" main
   [ "$status" -eq 1 ]
   [[ $output == *"file committed in Factory's run dir: .factory/run/allow-protected"* ]]
+}
+
+@test "cmd_check: a base that is no commit there, as a mistyped branch, is named before the gate runs" {
+  make_repo
+  run_gate() { printf 'gated\n'; }
+  run cmd_check "$REPO" gone
+  [ "$status" -eq 1 ]
+  [[ $output == *"gone is no commit in $REPO"* && $output != *"gated"* ]]
+  run cmd_check "$TMP" main
+  [ "$status" -eq 1 ]
+  [[ $output == *"$TMP is no git checkout"* ]]
 }
 
 @test "an answer or a resume point an agent leaves in the run dir decides nothing" {
@@ -3935,7 +3946,7 @@ cut_ready() {
   run await_answer t-build
   [ "$status" -eq 0 ]
   [ "$(cat "$TMP/keys")" = "agent send-keys t-build esc" ]
-  [[ $output == *"t-build: dismissed an approval dialog no gate waits for"* ]]
+  [[ $output == *"t-build: dismissed an approval dialog nothing waits for"* ]]
   [[ $output != *"waiting for your input"* ]]
 }
 
@@ -4975,7 +4986,7 @@ EOF
   run start_or_adopt_agents "$REPO"
   [ "$status" -eq 0 ]
   [[ $output == *"reusing the live agents of toy-1"* ]]
-  [[ $output == *"toy-1-plan runs without Factory's arguments, as Herdr restores agents; restarting it with them, its session resumed"* ]]
+  [[ $output == *"toy-1-plan runs without the arguments Factory now gives it (Herdr restored it, or a setting changed); restarting it with them, its session resumed"* ]]
   [[ $output == *"turn of toy-1-plan ended"*"primed p2"*"started toy-1-plan claude p2 --resume s-plan --model $FACTORY_PLAN_MODEL --effort $FACTORY_PLAN_EFFORT --permission-mode $FACTORY_CLAUDE_PERMISSIONS --settings $WT/$RUN_DIR/hooks-plan.json --name plan"*"prompt box of toy-1-plan"* ]]
   [[ $output == *"started toy-1-build claude p1 --resume s-build --model $FACTORY_BUILD_MODEL --effort $FACTORY_BUILD_EFFORT"*"--settings $WT/$RUN_DIR/hooks-build.json --name build"*"prompt box of toy-1-build"* ]]
   [[ $output != *"colour"* ]] # the colour comes back with the session; a /color now could lose its Enter
@@ -5009,7 +5020,7 @@ EOF
   }
   run start_or_adopt_agents "$REPO"
   [ "$status" -eq 0 ]
-  [[ $output == *"toy-1-plan runs without Factory's arguments, and Herdr names no session of it to resume; it goes on as it is"* ]]
+  [[ $output == *"toy-1-plan runs without the arguments Factory now gives it, and Herdr names no session of it to resume; it goes on as it is"* ]]
   [[ $output != *"started"* ]]
   [ ! -e "$WT/$RUN_DIR/hooks-plan.json" ]
   [ -e "$WT/$RUN_DIR/hooks-build.json" ]
@@ -6145,6 +6156,30 @@ SH
   grep -q 'update toy-9 --claim' "$TMP/bd.log"
 }
 
+@test "setup_task: a claim bd refuses ends the run with bd's reason; a closed task, with how to reopen it" {
+  make_repo
+  resolve_task() { TASK_ID=toy-9 TASK_TITLE=t; }
+  memory_block() { :; }
+  check_deps() { :; }
+  BD_STATUS=open
+  bd() {
+    case "$*" in
+      *" show "*) printf '{"status":"%s"}' "$BD_STATUS" ;;
+      *--claim*)
+        printf 'issue already claimed by mira\n' >&2
+        return 1
+        ;;
+    esac
+  }
+  run setup_task "$REPO" toy-9
+  [ "$status" -eq 1 ]
+  [[ $output == *"bd could not claim toy-9 (status: open): issue already claimed by mira"* ]]
+  BD_STATUS=closed
+  run setup_task "$REPO" toy-9
+  [ "$status" -eq 1 ]
+  [[ $output == *"toy-9 is closed; reopen it with: bd -C $REPO reopen toy-9"* ]]
+}
+
 @test "check_deps: a task taken up anew, or over, stops before its claim while it builds on a branch not merged yet" {
   make_repo
   git -C "$REPO" checkout -q -b factory/toy-u-open main
@@ -6647,7 +6682,7 @@ B
   # not through run, which turns errexit off: the close stopped the run under it
   (finish_task "$REPO") >"$TMP/out" 2>&1
   grep -qF "bd kept toy-9 open: cannot close toy-9: 1 open child issue(s); close children first or use --force to override; close it once bd lets you (bd -C " "$TMP/out"
-  grep -qF " close toy-9): until then factory clean keeps its branch, and the tasks it blocks wait" "$TMP/out"
+  grep -qF " close toy-9): until then the tasks it blocks wait, and factory clean keeps its branch unless its pull request shows as merged" "$TMP/out"
   grep -qF "done: branch factory/toy-9" "$TMP/out"
 }
 

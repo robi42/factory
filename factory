@@ -75,6 +75,7 @@ usage() {
   row 'factory next    <repo>' 'claim the next ready bead and run it'
   row 'factory queue   <repo> [max]' 'run ready beads one after another'
   row '  flags: --pr, --auto, --no-copilot, --fresh' 'open a PR; skip both approvals; no Copilot review; do not resume'
+  row '  exit status of run and next' '0 done, 1 stopped, 2 handed over, 130 Ctrl-C; next: 3 nothing ready, 4 stopped before a claim'
   row 'factory add     <repo> ["title" [description]]' 'file a task; no title opens your editor (or reads stdin)'
   row 'factory tasks   <repo> [--all | bd list args...]' 'open tasks: in progress, then in the order next takes them'
   row 'factory init    <repo> [bd init args...]' 'lean bd init with a short prefix, detect the gate, AGENTS.md stub'
@@ -88,7 +89,7 @@ usage() {
   row 'factory stats   <repo>' 'how its tasks went: rounds, failures, your notes, time, tokens'
   row 'factory status' 'live Factory agents in Herdr'
   row 'factory doctor' 'check prerequisites'
-  row 'factory help | --version' 'this help; the version'
+  row 'factory help [repo] | --version' 'this help, with that repo'"'"'s .factory/env applied; the version'
   printf '\nknobs (env, or the repo'"'"'s .factory/env; current values):\n'
   row "FACTORY_PLAN_MODEL=$FACTORY_PLAN_MODEL" 'planner (Claude Code)'
   row "FACTORY_BUILD_MODEL=$FACTORY_BUILD_MODEL" 'builder (Claude Code)'
@@ -99,14 +100,14 @@ usage() {
   row "FACTORY_PLAN_ROUNDS=$FACTORY_PLAN_ROUNDS" 'plan review rounds before the build; a note of yours starts them over'
   row "FACTORY_ROUNDS=$FACTORY_ROUNDS" 'build / review rounds before giving up; a note of yours starts them over'
   row "FACTORY_CLAUDE_PERMISSIONS=$FACTORY_CLAUDE_PERMISSIONS" 'Claude Code permission mode'
-  row 'FACTORY_GATE=<command>' 'else .factory/gate, else the repo'"'"'s own convention'
+  row "FACTORY_GATE=${FACTORY_GATE:-<command>}" 'else .factory/gate, else the repo'"'"'s own convention'
   row "FACTORY_REQUIRE_TESTS=$FACTORY_REQUIRE_TESTS" '1: code changes must touch a test file (in Rust, a test in the file will do)'
   row "FACTORY_APPROVAL=$FACTORY_APPROVAL" 'ask: you approve each plan and build; auto (--auto): skip'
   row "FACTORY_PR=$FACTORY_PR" '1: push the approved branch and open a pull request (--pr)'
   row "FACTORY_COPILOT=$FACTORY_COPILOT" '1: request a Copilot review on the PR and act on its comments (0: --no-copilot)'
   row "FACTORY_COPILOT_ROUNDS=$FACTORY_COPILOT_ROUNDS" 'Copilot review rounds before giving up'
   row "FACTORY_BD_PUSH=$FACTORY_BD_PUSH" '1: push the Beads database to its sync remote after tasks, adds, PRs and cleans'
-  row "FACTORY_FRESH=$FACTORY_FRESH" '1: start the task over instead of resuming (--fresh)'
+  row "FACTORY_FRESH=$FACTORY_FRESH" '1: plan and build again instead of resuming (--fresh)'
   row "FACTORY_WORKSPACE_SCRIPT=$FACTORY_WORKSPACE_SCRIPT" 'run once in each workspace Factory makes for a task: tabs of your own, say'
 }
 
@@ -774,7 +775,7 @@ await_answer() {
   while asking "$name"; do
     if gate_dialog_shown "$name"; then
       esc_question "$name"
-      log "$name: dismissed an approval dialog no gate waits for"
+      log "$name: dismissed an approval dialog nothing waits for"
     else
       attention "$name" "is waiting for your input"
       t0=$(time_mark)
@@ -2688,7 +2689,7 @@ drop_dead_dialog() {
   launched_with "$2" --settings "$3/hooks-$1.json" || rc=$?
   ((rc == 1)) || return 0
   rm -f "$3/hooks-$1.json"
-  warn "$2 runs without its dialog hooks: no approval dialog in its pane; answer here or with fy"
+  warn "$2 runs without its dialog hooks: no approval dialog in its pane; answer here or with factory approve"
 }
 
 # open_gate role: the gate listens to approve, reject and abort, in Factory's state for the
@@ -2724,7 +2725,7 @@ show_dialog() {
     return 0
   fi
   if asking "$2"; then # typed into it, the prompt's Enter would answer it
-    warn "$2 asks you something already; answer it, then the approval in Factory's terminal or with fy"
+    warn "$2 asks you something already; answer it, then the approval in Factory's terminal or with factory approve"
     return 0
   fi
   if [[ $1 == plan ]]; then
@@ -2988,7 +2989,7 @@ open_workspace() {
   before=$(h workspace list | jq -r '.result.workspaces[]?.workspace_id')
   # Herdr checks out an existing branch too; open is the fallback for a checkout that already exists.
   if ! out=$(herdr worktree create --cwd "$1" --branch "$2" --path "$(worktree_path "$1" "$TASK_ID")" --label "$3" --no-focus 2>&1); then
-    log "worktree create failed ($(herr_msg "$out" | tail -n1)); trying to open it"
+    log "no new worktree ($(herr_msg "$out" | tail -n1)); opening the one there is"
     out=$(h worktree open --cwd "$1" --branch "$2" --label "$3" --no-focus)
   fi
   WS=$(jq -r '.result.workspace.workspace_id // empty' <<<"$out")
@@ -3239,7 +3240,7 @@ task_context() {
 
 # setup_task repo arg
 setup_task() {
-  local repo=$1 arg=$2 st
+  local repo=$1 arg=$2 st out
   resolve_task "$repo" "$arg"
   task_context "$repo"
   ((! FACTORY_PR)) || check_base "$repo"
@@ -3248,9 +3249,10 @@ setup_task() {
   log "task $TASK_ID: $TASK_TITLE"
   log "models: plan=$FACTORY_PLAN_MODEL ($FACTORY_PLAN_EFFORT) build=$FACTORY_BUILD_MODEL ($FACTORY_BUILD_EFFORT) review=$FACTORY_REVIEW_MODEL ($FACTORY_REVIEW_EFFORT)"
   log "gate: $GATE$([[ -n ${FACTORY_GATE:-} || -f $repo/.factory/gate ]] || printf ' (detected from the repo; add .factory/gate to make it explicit)') | base: $BASE | rounds: plan $FACTORY_PLAN_ROUNDS, build $FACTORY_ROUNDS | approval: $FACTORY_APPROVAL | claude: $FACTORY_CLAUDE_PERMISSIONS"
-  if ! bd -C "$repo" update "$TASK_ID" --claim >/dev/null 2>&1; then
+  if ! out=$({ bd -C "$repo" update "$TASK_ID" --claim >/dev/null; } 2>&1); then
     st=$(bd_field "$repo" "$TASK_ID" '.status') || st=""
-    die "cannot claim $TASK_ID (status: ${st:-unknown}); reopen it with: bd -C $repo reopen $TASK_ID"
+    [[ $st != closed ]] || die "$TASK_ID is closed; reopen it with: bd -C $repo reopen $TASK_ID"
+    die "bd could not claim $TASK_ID (status: ${st:-unknown}): $(tail -n1 <<<"$out")"
   fi
 }
 
@@ -3364,7 +3366,7 @@ adopt_agent() {
   esac
   if [[ $(live_agents "$WS" "$name") == 1 ]]; then
     settle_dialogs "$name" quiet
-    relaunch_restored "$role" "$2"
+    relaunch_restored "$role" "$name" "$kind" "$2"
     return 0
   fi
   pane=$(own_pane "$role") || rc=$?
@@ -3382,18 +3384,15 @@ adopt_agent() {
   [[ $kind == codex ]] || set_color "$name" "$colour"
 }
 
-# relaunch_restored plan|build|review repo-root: an adopted agent that runs without the arguments
-# Factory starts it with is started again with them, resuming its session in its pane. After a
-# restart of Herdr's server (a reboot, an update), Herdr brings agents back with their resume
-# alone: without their effort, model and permissions, and without the dialog hooks, so that an
-# answer in Factory's approval dialog would never reach the gate.
+# relaunch_restored plan|build|review name claude|codex repo: an adopted agent that runs without
+# the arguments Factory now gives it is started again with them, resuming its session in its pane:
+# one from before a setting or a default changed, and one that Herdr brought back after a restart
+# of its server (a reboot, an update) with its resume alone, without its effort, model and
+# permissions, and without the dialog hooks, so that an answer in Factory's approval dialog
+# would never reach the gate.
 relaunch_restored() {
-  local role=$1 name=$PLAN_AGENT kind=claude rc=0 info session pane
-  case $role in
-    build) name=$BUILD_AGENT ;;
-    review) name=$REVIEW_AGENT kind=codex ;;
-  esac
-  launch_args "$role" "$2"
+  local role=$1 name=$2 kind=$3 rc=0 info session pane
+  launch_args "$role" "$4"
   launched_with "$name" "${AGENT_ARGS[@]}" || rc=$?
   ((rc == 1)) || return 0
   # never cut a turn short; and a tool its turn ran held the pane's foreground
@@ -3406,11 +3405,11 @@ relaunch_restored() {
   session=$(jq -r '.result.agent.agent_session.value // empty' <<<"$info")
   [[ -n $session || -z $pane ]] || session=$(resumed_session "$pane")
   if [[ -z $session || -z $pane ]]; then
-    warn "$name runs without Factory's arguments, and Herdr names no session of it to resume; it goes on as it is"
+    warn "$name runs without the arguments Factory now gives it, and Herdr names no session of it to resume; it goes on as it is"
     [[ $kind == codex ]] || rm -f "$WT/$RUN_DIR/hooks-$role.json" # so it shows no dialog that could not answer the gate
     return 0
   fi
-  log "$name runs without Factory's arguments, as Herdr restores agents; restarting it with them, its session resumed"
+  log "$name runs without the arguments Factory now gives it (Herdr restored it, or a setting changed); restarting it with them, its session resumed"
   [[ $kind == codex ]] || dialog_hooks "$role" >"$WT/$RUN_DIR/hooks-$role.json"
   agent_quit "$name" "$pane" "$kind"
   write_env
@@ -3705,7 +3704,7 @@ finish_task() {
   local summary="branch $BRANCH, worktree $WT, herdr workspace $WS, rounds used: $ROUND, verdict: ${VERDICT:-none}${STALLED:+; $STALLED}"
   PR_URL=""
   [[ -n ${STALLED:-} ]] || timed_turn take_turn "$BUILD_AGENT" "$(memory_prompt)"
-  # a run of factory next or queue, repeated, would take up the next task instead
+  # named in full: factory next or queue, run again, would take up the next task, not this one
   if [[ $VERDICT != APPROVE ]]; then
     hand_over "$repo" "$summary; factory run [flags] $repo $TASK_ID takes the task up again"
     return 2
@@ -3719,7 +3718,7 @@ finish_task() {
     next="review $PR_URL"
     copilot=${COPILOT_NOTE:+, $COPILOT_NOTE}
     if ! pushed_holds; then
-      hand_over "$repo" "$summary, pr $PR_URL$copilot; origin's $BRANCH is not $(recorded pushed), the commit Factory checked and pushed"
+      hand_over "$repo" "$summary, pr $PR_URL$copilot; origin's $BRANCH is not $(recorded pushed), the commit Factory checked and pushed, or cannot be read"
       return 2
     fi
     # fixes for Copilot's comments that did not get through to the pull request
@@ -3733,7 +3732,7 @@ finish_task() {
   # bd keeps a bead open while a blocker of it is open, and from bd 1.3 on while a child is;
   # the task's own work is done all the same
   if ! out=$({ bd -C "$repo" close "$TASK_ID" -r "Factory: gate green, review approved; $next" >/dev/null; } 2>&1); then
-    warn "bd kept $TASK_ID open: $(tail -n1 <<<"$out"); close it once bd lets you (bd -C $repo close $TASK_ID): until then factory clean keeps its branch, and the tasks it blocks wait"
+    warn "bd kept $TASK_ID open: $(tail -n1 <<<"$out"); close it once bd lets you (bd -C $repo close $TASK_ID): until then the tasks it blocks wait, and factory clean keeps its branch unless its pull request shows as merged"
   fi
   run_end "done"
   toast "$TASK_ID done" "$TASK_TITLE. ${next^}." "done"
@@ -4276,7 +4275,7 @@ gate_open() {
   local role
   role=$(gate_waiting "$1") || role=""
   [[ $role != note ]] || die "the plan of $2 is being reviewed again; answer once it is back"
-  [[ $role != typing ]] || die "Factory's terminal is taking a note on $2; finish it there (an empty one reopens the gate)"
+  [[ $role != typing ]] || die "Factory's terminal is taking a note on $2; finish it there (an empty one reopens the approval)"
   [[ $role == plan || $role == build ]] || die "nothing of $2 waits for approval"
   printf '%s' "$role"
 }
@@ -4422,7 +4421,7 @@ gate_dialog_answer() {
     Abort) answer_gate "$TASK_STATE" "$TASK_ID" abort ;;
     *)
       while IFS= read -r label; do
-        [[ $a != "$label" ]] || die "the $role dialog's choice \"$a\" is none Factory knows; answer in Factory's terminal or with fy"
+        [[ $a != "$label" ]] || die "the $role dialog's choice \"$a\" is none Factory knows; answer in Factory's terminal or with factory approve"
       done <<<"$3"
       answer_gate "$TASK_STATE" "$TASK_ID" reject "$a"
       ;;
@@ -4443,9 +4442,9 @@ cmd_pr() {
   check_base "$repo"
   record_base # a task from before Factory recorded one
   tree_dirty "$WT" && die "$WT has uncommitted changes; commit or stash them first"
-  herdr agent get "$BUILD_AGENT" >/dev/null 2>&1 || die "no live builder agent for $2 to handle a rebase; rebase by hand, or rerun the task"
+  herdr agent get "$BUILD_AGENT" >/dev/null 2>&1 || die "no live builder agent for $2 to handle a rebase or Copilot's comments; rerun the task if it is not done (factory run --pr $repo $2), else push $BRANCH and open its pull request by hand"
   pull_request "$BUILD_AGENT"
-  pushed_holds || die "origin's $BRANCH is not $(recorded pushed), the commit Factory checked and pushed: look at $PR_URL before you merge it"
+  pushed_holds || die "origin's $BRANCH is not $(recorded pushed), the commit Factory checked and pushed, or cannot be read: look at $PR_URL before you merge it"
   left=$(unpushed)
   [[ -z $left ]] || warn "the worktree holds $left, which the pull request lacks: factory pr $repo $2 checks what is committed and pushes it"
   bd_note "$repo" "$2" "pull request through factory pr: $PR_URL${COPILOT_NOTE:+, $COPILOT_NOTE}"
@@ -4564,6 +4563,8 @@ clean_targets() {
 # agents; a failed gate's log stays for you to read
 cmd_check() {
   local gate id gate_log
+  repo_top "$1" >/dev/null
+  git -C "$1" rev-parse -q --verify "$2^{commit}" >/dev/null || die "$2 is no commit in $1" # said before a long gate
   gate=$(resolve_gate "$1")
   # in a task's worktree, the human's waiver for the task holds as in its run
   if id=$(cd "$1" && task_args && printf '%s' "${TARGS[1]}"); then
