@@ -577,9 +577,9 @@ next_try() {
 }
 
 # agent_error agent -> the error that ended the agent's last turn, read from its session's
-# transcript, "kind reset text" on one line, or nothing: the kind is limit (a usage limit),
+# transcript, as "kind reset text" on one line, or nothing. The kind is limit (a usage limit),
 # outage (no network, an overloaded or failing service), account (no login, no such model) or
-# other, reset when the limit is, in seconds since 1970, or 0, and the text the agent's own.
+# other; reset is when the limit is reset, in seconds since 1970, or 0; the text is the agent's.
 agent_error() {
   local kind="" session=""
   read -r kind session < <(agent_session "$1") || return 0
@@ -626,7 +626,7 @@ codex_error() {
 # at 2:52 PM." on the same day, else "at Nov 29th, 2026 12:29 AM."; 0 where date cannot read it
 codex_reset() {
   local at
-  at=$(sed -nE 's/.* try again at (.*[0-9] [AP]M)\..*/\1/p' <<<"$1" | sed -E 's/([0-9])[a-z]{2},/\1,/')
+  at=$(sed -nE 's/.* [Tt]ry again at (.*[0-9] [AP]M)\..*/\1/p' <<<"$1" | sed -E 's/([0-9])[a-z]{2},/\1,/')
   { [[ -n $at ]] && date -d "$at" +%s 2>/dev/null; } || echo 0
 }
 

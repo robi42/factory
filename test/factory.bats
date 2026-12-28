@@ -4069,6 +4069,7 @@ T
   codex_says '{"message":"Usage limit hit. Visit https://a.example/usage or try again at Nov 29th, 2026 12:29 AM.","codex_error_info":"usage_limit_exceeded"}'
   [ "$(codex_error s-1)" = "limit $(date -d '2026-11-29 00:29' +%s) Usage limit hit. Visit https://a.example/usage or try again at Nov 29th, 2026 12:29 AM." ]
   [ "$(codex_reset "or try again at 2:52 PM.")" = "$(date -d 'today 14:52' +%s)" ]
+  [ "$(codex_reset "You've hit your usage limit. Try again at 2:52 PM.")" = "$(date -d 'today 14:52' +%s)" ]
   [ "$(codex_reset "or try again later.")" = 0 ]
   date() { return 1; } # a date that cannot read it, as macOS's
   [ "$(codex_reset "or try again at 2:52 PM.")" = 0 ]
