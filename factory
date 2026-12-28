@@ -1041,7 +1041,7 @@ cut_task() {
 }
 
 # part_title, part_text file: a part's title, its first line with text, and all below that
-part_title() { awk 'NF {sub(/^#+ */, ""); print; exit}' "$1"; }
+part_title() { awk 'NF {sub(/^[[:space:]]*(#+ +)?/, ""); sub(/[[:space:]]+$/, ""); print; exit}' "$1"; }
 part_text() { awk 'text && (NF || begun) {begun = 1; print} NF {text = 1}' "$1"; }
 
 # bd_push repo: push the beads database to its Dolt sync remote (refs/dolt/data on the
@@ -4075,23 +4075,22 @@ STUB
 # Sets TASK_TITLE and TASK_DESC; fails on an empty title.
 compose_task() {
   local editor=${VISUAL:-${EDITOR:-}} f body
-  f=$(mktemp)
   if [[ -n $editor && -t 0 ]]; then
+    f=$(mktemp)
     printf '\n\n# First line: title. Then a blank line and the description (markdown is fine).\n# Lines starting with # are dropped. An empty title aborts.\n' >"$f"
     ${editor} "$f" || {
       rm -f "$f"
       die "$editor exited with an error; nothing filed"
     }
+    body=$(grep -v '^#' "$f") || body=""
+    rm -f "$f"
   else
     log "title on the first line, blank line, then the description; finish with Ctrl-D"
-    cat >"$f"
+    body=$(cat) # Markdown's headings and all
   fi
-  body=$(grep -vE '^#' "$f") || body=""
-  rm -f "$f"
-  TASK_TITLE=$(sed -n '/[^[:space:]]/{p;q}' <<<"$body" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  TASK_TITLE=$(part_title - <<<"$body")
   [[ -n $TASK_TITLE ]] || die "empty title, nothing filed"
-  # not 1,/re/d: with the title on line one, its range also takes the next non-blank line
-  TASK_DESC=$(sed -n '/[^[:space:]]/,$p' <<<"$body" | sed '1d' | sed '/./,$!d')
+  TASK_DESC=$(part_text - <<<"$body")
 }
 
 # cmd_add repo ["title" [description]]: file a task; with no title, from your editor or stdin
@@ -4664,13 +4663,13 @@ main() {
       ;;
     add)
       (($# >= 1 && $# <= 3)) || die "usage: factory add <repo> [\"title\" [description]]"
-      need bd
+      need_all bd jq
       check_knobs
       cmd_add "$@"
       ;;
     init)
       (($# >= 1)) || die "usage: factory init <repo> [bd init args...]"
-      need bd
+      need_all bd jq
       cmd_init "$@"
       ;;
     approve)

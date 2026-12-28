@@ -29,6 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   request after all the work. The pull request now gets the first 256.
 - A gate that asks for input, or that watches for changes when it finds a terminal, never
   ended. It now gets no input.
+- `fy add <repo> < task.md` dropped each line that starts with `#`, Markdown's headings, and
+  did not say so. Only the comments in your editor are dropped now.
 - Ctrl-D in place of a note in Factory's terminal aborted the task. It now means no note.
 - A rerun asked Copilot to review again a commit it had reviewed, and nobody read that second
   review. The reply to Copilot also left out comments on a file with a space in its path.

@@ -1463,25 +1463,31 @@ P
   [ "$(resolve_gate "$REPO")" = "bash .factory/gate" ]
 }
 
-@test "compose_task: title, blank line, multi-line description; comments dropped" {
+@test "compose_task: title, blank line, multi-line description; Markdown's headings kept, an editor's comments dropped" {
   VISUAL="" EDITOR=""
   run composed <<'IN'
-# a comment first
 
-  Add CSV export
+# Add CSV export
 
 Users want to download the table.
-Keep the delimiter configurable.
 
-# trailing comment
+## Options
+The delimiter.
 IN
   [ "$status" -eq 0 ]
-  [ "$output" = $'Add CSV export\n---\nUsers want to download the table.\nKeep the delimiter configurable.' ]
-  run composed <<<"Just a title"
-  [ "$output" = $'Just a title\n---' ]
-  run compose_task <<<$'\n# nothing\n'
+  [ "$output" = $'Add CSV export\n---\nUsers want to download the table.\n\n## Options\nThe delimiter.' ]
+  run composed <<<"  #42: just a title  "
+  [ "$output" = $'#42: just a title\n---' ]
+  run compose_task <<<$'\n  \n'
   [ "$status" -eq 1 ]
   [[ $output == *"empty title"* ]]
+  cat >"$TMP/editor" <<'IN'
+#!/bin/sh
+printf '# a comment\nAdd CSV export\n\nOne file per table.\n# another\n' >"$1"
+IN
+  chmod +x "$TMP/editor"
+  run script -qec "VISUAL= EDITOR='$TMP/editor' bash -c 'source \"$BATS_TEST_DIRNAME/../factory\"; compose_task; printf \"%s|%s|\" \"\$TASK_TITLE\" \"\$TASK_DESC\"'" /dev/null
+  [ "$output" = "Add CSV export|One file per table.|" ]
 }
 
 @test "compose_task: a title on the first line keeps the whole description" {
