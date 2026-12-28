@@ -319,6 +319,9 @@ context_of() {
   run check_push "$REPO" # no pull request, no check, origin or not
   [ "$status" -eq 0 ]
   FACTORY_PR=1
+  run check_push "$TMP/nowhere"
+  [ "$status" -eq 1 ]
+  [[ $output != *"has no origin remote"* ]]
   run check_push "$REPO"
   [ "$status" -eq 1 ]
   [[ $output == *"$REPO has no origin remote to push the pull request's branch to"* ]]
@@ -327,6 +330,8 @@ context_of() {
     [[ $* != *" push "* ]] || printf '%s\n' "${GIT_TERMINAL_PROMPT:-unset}" >>"$TMP/prompt"
     command git "$@"
   }
+  printf '#!/bin/sh\nexit 1\n' >"$REPO/.git/hooks/pre-push" # for the branch, not for this
+  chmod +x "$REPO/.git/hooks/pre-push"
   run check_push "$REPO"
   [ "$status" -eq 0 ]
   [ "$(cat "$TMP/prompt")" = 0 ]

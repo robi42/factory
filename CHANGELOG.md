@@ -18,6 +18,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `fy clean` deleted uncommitted changes in the worktree of a merged task. It now keeps such a
   task and says so. It also names the commit of each branch it deletes, by which to bring
   back commits that the pull request lacked.
+- `--pr` ran the repo's pre-push hook as the run started, where Factory only checks that
+  origin takes a push. The hook now runs for the push itself.
 
 ## [0.3.6] - 2026-12-28
 
