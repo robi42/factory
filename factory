@@ -1347,9 +1347,8 @@ guard_clean() {
   dirty=$(tree_state "$1")
   [[ -n $dirty ]] || return 0
   printf 'uncommitted changes in the worktree; commit your work (ignore build artifacts, do not commit them)\n'
-  # the tracked files, by name: git's own status, through the worktree's index and git config,
-  # may show none of them
-  sed '/^?? /d' <<<"$dirty"
+  # by name: git's own status, through the worktree's index and git config, may show none of them
+  first_lines "$dirty"
   return 1
 }
 
@@ -1429,7 +1428,7 @@ guard_run_dir() {
   while IFS= read -r -d '' f; do
     printf "file committed in Factory's run dir: %s (no part of the branch; git rm --cached it)\n" "$f"
     bad=1
-  done < <(guard_diff "$1" --name-only -z "$2...HEAD" -- "$RUN_DIR")
+  done < <(guard_diff "$1" --name-only -z --diff-filter=d "$2...HEAD" -- "$RUN_DIR") # not one it removes
   return $bad
 }
 
@@ -1541,12 +1540,13 @@ guard_lines() {
 }
 
 # guard_diff worktree [git diff args]: git diff in the worktree as git itself writes it,
-# whatever the git config and attributes say, your own global one too: no colour codes,
-# external diff tool or textconv filter; renames found, as by git's default (diff.renames),
-# where the args do not say --no-renames; and a submodule as the one line that names its
-# commit, never left out (diff.submodule, diff.ignoreSubmodules).
+# whatever the git config and your own global attributes say: no colour codes, external diff
+# tool or textconv filter; renames found, as by git's default (diff.renames), where the args
+# do not say --no-renames; and a submodule as the one line that names its commit, never left
+# out (diff.submodule, diff.ignoreSubmodules). What the repo's own attributes keep out of
+# diffs, as a generated file, stays out.
 guard_diff() {
-  git -C "$1" diff --no-color --no-ext-diff --no-textconv -M --submodule=short --ignore-submodules=none "${@:2}"
+  git -C "$1" -c core.attributesFile=/dev/null diff --no-color --no-ext-diff --no-textconv -M --submodule=short --ignore-submodules=none "${@:2}"
 }
 
 # added_lines worktree base path [old-path]: the lines the branch adds to path, renamed from

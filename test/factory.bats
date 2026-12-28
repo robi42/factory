@@ -608,6 +608,18 @@ context_of() {
   done
 }
 
+@test "guard: a file your global git attributes call binary is read all the same" {
+  make_repo
+  local pipe='||'
+  printf 'run_thing %s true\n' "$pipe" >"$REPO/run.sh"
+  commit_all bad
+  mkdir -p "$XDG_CONFIG_HOME/git"
+  printf '*.sh binary\n' >"$XDG_CONFIG_HOME/git/attributes"
+  run guard_check "$REPO" main
+  [ "$status" -eq 1 ]
+  [[ $output == *"run.sh: run_thing $pipe true"* ]]
+}
+
 @test "guard: Factory's list refuses a submodule the branch adds or points at another commit, whatever your own git config, waiver or not; one it removes passes" {
   make_repo
   # vendor/ is protected: your own git config hides the submodule from neither check
@@ -1681,6 +1693,10 @@ IN
   run guard_check "$REPO" main
   [ "$status" -eq 1 ]
   [[ $output == *"file committed in Factory's run dir: .factory/run/gate.sh"* ]]
+  git -C "$REPO" branch -f main # one the base holds: a branch that removes it passes
+  git -C "$REPO" rm -q "$RUN_DIR/gate.sh"
+  git -C "$REPO" commit -qm "out of the branch"
+  guard_run_dir "$REPO" main
 }
 
 @test "guard: a change still counts when the worktree's index marks the file unchanged" {
@@ -1699,6 +1715,16 @@ IN
     git -C "$REPO" update-index "--no-$flag" .factory/gate
     git -C "$REPO" checkout -q -- .factory/gate
   done
+}
+
+@test "guard: what is not committed is named, an untracked file too, which your git config may keep out of git status" {
+  make_repo
+  printf 'x\n' >"$REPO/left.txt"
+  git -C "$REPO" config status.showUntrackedFiles no
+  [ -z "$(git -C "$REPO" status --porcelain)" ]
+  run guard_clean "$REPO"
+  [ "$status" -eq 1 ]
+  [[ $output == *"?? left.txt"* ]]
 }
 
 @test "guard: a change still counts when the git config has git status report none" {

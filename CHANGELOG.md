@@ -32,6 +32,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `fy add <repo> < task.md` dropped each line that starts with `#`, Markdown's headings, and
   did not say so. Only the comments in your editor are dropped now.
 - Ctrl-D in place of a note in Factory's terminal aborted the task. It now means no note.
+- The guardrails did not read a file that your global git attributes call binary, and refused
+  a branch that removes a file committed in `.factory/run/`. Both are right now, and a new
+  file left uncommitted is named.
 - A rerun asked Copilot to review again a commit it had reviewed, and nobody read that second
   review. The reply to Copilot also left out comments on a file with a space in its path.
 - `--pr` ran the repo's pre-push hook as the run started, where Factory only checks that
