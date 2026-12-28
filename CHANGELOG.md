@@ -11,6 +11,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   Copilot's rounds are over; a rerun adds those that are new or changed. This takes `gh` 2.99
   or newer; with an older one the run goes on and tells you.
 
+### Fixed
+- `fy clean` dropped a task still being planned, with its workspace and your answers, when bd
+  could not show its bead, as with a locked database: a branch without commits then passed
+  for a merged one. It now stops where bd fails, and touches nothing.
+- `fy clean` deleted uncommitted changes in the worktree of a merged task. It now keeps such a
+  task and says so. It also names the commit of each branch it deletes, by which to bring
+  back commits that the pull request lacked.
+
 ## [0.3.6] - 2026-12-28
 
 Upgrading from 0.3.5: `git pull && mise install` in Factory's checkout, between runs. Leave bd

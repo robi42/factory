@@ -3289,12 +3289,21 @@ cut_ready() {
   bd() {
     case "$*" in
       *"config get"*) printf 'sync.remote (not set in config.yaml)\n' ;;
-      *show*) printf '{"status":"closed"}\n' ;;
+      *" list --all -n 0 "*) printf '[{"id":"toy-m","status":"closed"},{"id":"toy-u","status":"closed"}]' ;;
     esac
   }
+  # what the merge lacks: not committed, it stays; committed, clean names the commit
+  printf 'y\n' >"$TMP/wt-m/more.txt"
   run cmd_clean "$REPO"
   [ "$status" -eq 0 ]
-  [[ $output == *"cleaned factory/toy-m"* ]]
+  [[ $output == *"keeping factory/toy-m: merged, but $TMP/wt-m holds uncommitted changes (factory clean $REPO toy-m --force to drop them)"* ]]
+  [ -e "$TMP/wt-m/more.txt" ]
+  rm "$TMP/wt-m/more.txt"
+  local tip
+  tip=$(git -C "$REPO" rev-parse --short factory/toy-m)
+  run cmd_clean "$REPO"
+  [ "$status" -eq 0 ]
+  [[ $output == *"cleaned factory/toy-m (was $tip)"* ]]
   [[ $output == *"keeping factory/toy-u"* ]]
   [ ! -e "$TMP/wt-m" ]
   run git -C "$REPO" branch --list 'factory/*' --format='%(refname:short)'
@@ -3311,22 +3320,30 @@ cut_ready() {
   [[ $output == *"usage: factory clean <repo> [bead-id] [--force]"* ]]
   [ "$(git -C "$REPO" branch --list 'factory/*' --format='%(refname:short)')" = "factory/toy-u" ]
   mkdir -p "$(task_state "$REPO" toy-u)"
+  git -C "$REPO" worktree add -q "$TMP/wt-u" factory/toy-u
+  printf 'z\n' >"$TMP/wt-u/more.txt" # not committed: goes with it, as the message above says
   run cmd_clean "$REPO" toy-u --force
   [[ $output == *"cleaned factory/toy-u"* ]]
+  [ ! -e "$TMP/wt-u" ]
   [ -z "$(git -C "$REPO" branch --list 'factory/*')" ]
   [ ! -e "$(task_state "$REPO" toy-u)" ] # a task of that id run again starts with no base or checks
 }
 
-@test "cmd_clean: a task still in planning stays, though its branch has no commits of its own" {
+@test "cmd_clean: a task still in planning stays, though its branch has no commits of its own, and so when bd fails" {
   make_repo
   git -C "$REPO" checkout -q main
   git -C "$REPO" branch factory/toy-p
   herdr() { printf '{"result":{"worktrees":[]}}'; }
+  bd() { return 1; } # its database locked, say
+  run cmd_clean "$REPO"
+  [ "$status" -eq 1 ]
+  [[ $output == *"bd could not list the tasks in $REPO; nothing cleaned"* ]]
+  [ "$(git -C "$REPO" branch --list 'factory/*' --format='%(refname:short)')" = "factory/toy-p" ]
   BD_STATUS=in_progress
   bd() {
     case "$*" in
       *"config get"*) printf 'sync.remote (not set in config.yaml)\n' ;;
-      *show*) printf '{"status":"%s"}\n' "$BD_STATUS" ;;
+      *" list "*) printf '[{"id":"toy-p","status":"%s"}]' "$BD_STATUS" ;;
       *close*) printf '%s\n' "$*" >>"$TMP/closed" ;;
     esac
   }
@@ -3349,7 +3366,7 @@ cut_ready() {
   bd() {
     case "$*" in
       *"config get"*) printf 'sync.remote (not set in config.yaml)\n' ;;
-      *show*) printf '{"status":"in_progress"}\n' ;;
+      *" list "*) printf '[{"id":"toy-p","status":"in_progress"}]' ;;
       *close*)
         printf 'cannot close %s: 1 open child issue(s); close children first or use --force to override\n' "$4" >&2
         return 1

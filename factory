@@ -83,7 +83,7 @@ usage() {
   row 'factory abort   <repo> <bead-id>' 'abort the task at its waiting plan or build'
   row '  in a task'"'"'s worktree: no <repo> <bead-id>' 'the task is the one there: !fy approve in a pane that shows no dialog'
   row 'factory pr      <repo> <bead-id> [--no-copilot]' 'check, push an existing task branch and open a pull request'
-  row 'factory clean   <repo> [bead-id] [--force]' 'remove workspaces, worktrees and branches of merged tasks; --force: of one you abandoned'
+  row 'factory clean   <repo> [bead-id] [--force]' 'remove workspaces, worktrees and local branches of merged tasks; --force: of one you abandoned'
   row 'factory check   <worktree> <base>' 'run gate + guardrails on a branch, no agents'
   row 'factory stats   <repo>' 'how its tasks went: rounds, failures, your notes, time, tokens'
   row 'factory status' 'live Factory agents in Herdr'
@@ -4479,7 +4479,7 @@ waits_for() {
 
 # cmd_clean repo [bead-id] [--force]: remove finished task workspaces, worktrees and branches.
 cmd_clean() {
-  local repo only="" force=0 a base into ws branch path id status why n=0 out
+  local repo only="" force=0 a base into ws branch path id status why n=0 out tasks was
   repo=$(repo_top "$1") || exit 1
   shift
   for a in "$@"; do
@@ -4494,15 +4494,23 @@ cmd_clean() {
   done
   ((! force)) || [[ -n $only ]] || die "--force drops a task's work, a live run's too: name its bead (factory clean $repo <bead-id> --force)"
   base=$(git -C "$repo" rev-parse --abbrev-ref HEAD)
+  # all at once, and a bd that fails stops it: a branch whose bead bd did not show would read as
+  # one without a bead, and before its first commit as merged (merged_into)
+  tasks=$(bd_json "$repo" list --all -n 0 | jq -r '.[] | "\(.id) \(.status)"') || die "bd could not list the tasks in $repo; nothing cleaned"
   # every factory branch, with its Herdr workspace and checkout when there is one
   while IFS='|' read -r branch ws path; do
     [[ -n $branch ]] || continue
     id=$(bead_of_branch "$branch")
     [[ -z $only || $only == "$id" ]] || continue
-    status=$(bd_field "$repo" "$id" '.status' 2>/dev/null) || status=""
+    status=$(awk -v id="$id" '$1 == id {print $2}' <<<"$tasks")
     TASK_STATE=$(task_state "$repo" "$id")
     into=$(recorded_base_branch) || into=$base # the base the task's runs kept
     if ((force)) || merged_into "$repo" "$branch" "$into" "$status"; then
+      if ((! force)) && [[ -d $path ]] && tree_dirty "$path"; then
+        log "keeping $branch: merged, but $path holds uncommitted changes (factory clean $repo $id --force to drop them)"
+        continue
+      fi
+      was=$(git -C "$repo" rev-parse --short "refs/heads/$branch") # its commits, squashed or never pushed, are found by it
       if [[ -n $ws ]]; then
         h worktree remove --workspace "$ws" --force >/dev/null
       elif [[ -n $path ]]; then
@@ -4519,7 +4527,7 @@ cmd_clean() {
           warn "bd kept $id open: $(tail -n1 <<<"$out"); close it once bd lets you (bd -C $repo close $id)"
         fi
       fi
-      log "cleaned $branch${ws:+ (workspace $ws)}"
+      log "cleaned $branch (was $was${ws:+, workspace $ws})"
       n=$((n + 1))
     elif [[ -n $status && $status != closed ]]; then
       log "keeping $branch: task $id is $status (factory clean $repo $id --force to drop it)"
