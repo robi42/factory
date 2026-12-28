@@ -3259,13 +3259,13 @@ open_task_workspace() {
   local exclude
   open_workspace "$1" "$BRANCH" "$TASK_ID $TASK_TITLE"
   mkdir -p "$WT/$RUN_DIR" "$TASK_STATE"
-  # starting over: from here on, a run that stops before its first step leaves none of the old
-  # steps standing for a rerun to resume after (resume_point)
-  ((! FACTORY_FRESH)) || rm -f "$TASK_STATE/state"
+  # starting over, from the checkout's branch (task_context): a run that stops from here on, before
+  # its first step, leaves none of the old steps standing for a rerun to resume after (resume_point)
+  ((! FACTORY_FRESH)) || rm -f "$TASK_STATE/state" "$TASK_STATE/base"
   # the repo's info/exclude, one for all its worktrees, keeps the run dir out of git status
   exclude=$(git -C "$1" rev-parse --path-format=absolute --git-path info/exclude)
+  mkdir -p "${exclude%/*}" # git makes info/ from its template alone, which may be your own
   grep -qsxF "$RUN_DIR/" "$exclude" || printf '%s/\n' "$RUN_DIR" >>"$exclude"
-  ((! FACTORY_FRESH)) || rm -f "$TASK_STATE/base" # starting over, from the checkout's branch (task_context)
   start_from_origin
   record_base
   # a task that starts on a checkout git reads as changed would fail every check after hours of work

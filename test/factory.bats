@@ -6051,6 +6051,13 @@ SH
   [ "${lines[-3]}" = work ]
 }
 
+@test "open_task_workspace: the run dir stays out of git status where .git has no info/, as with a git template of your own" {
+  make_repo
+  rm -r "$REPO/.git/info"
+  task_opened
+  grep -qxF "$RUN_DIR/" "$REPO/.git/info/exclude"
+}
+
 @test "open_task_workspace: --fresh drops the task's recorded base, for record_base to take the checkout's" {
   make_repo
   fake_task

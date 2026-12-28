@@ -39,6 +39,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   review. The reply to Copilot also left out comments on a file with a space in its path.
 - `--pr` ran the repo's pre-push hook as the run started, where Factory only checks that
   origin takes a push. The hook now runs for the push itself.
+- Four rare stops are gone: an agent that finished just as its time ran out passed for a
+  stalled one; a Codex limit whose message starts with "Try again at" had no known end; a
+  repo without `.git/info/`, as from a git template of your own, could not start a task; and
+  planning a task again failed on a folder that a reviewer had left in `.factory/run/`.
 
 ## [0.3.6] - 2026-12-28
 
