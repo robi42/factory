@@ -343,6 +343,29 @@ context_of() {
   [[ $output == *"gone.git"*"origin takes no push from $REPO without a prompt"*"gh auth setup-git"*"FACTORY_PR=0"* ]]
 }
 
+@test "check_run: while Herdr's server does not answer, a run stops before it files or claims a bead" {
+  need_all() { :; }
+  herdr() { return 1; }
+  run check_run "$TMP"
+  [ "$status" -eq 1 ]
+  [[ $output == *"herdr's server does not answer; start herdr first"* ]]
+  herdr() { :; }
+  check_run "$TMP"
+}
+
+@test "main: run, next and queue check what a run needs before they file or claim a bead" {
+  check_run() { exit 9; }
+  run_task() { echo filed; }
+  cmd_next() { echo claimed; }
+  cmd_queue() { echo claimed; }
+  run main run "$TMP" toy-1
+  [ "$status:$output" = "9:" ]
+  run main next "$TMP"
+  [ "$status:$output" = "9:" ]
+  run main queue "$TMP"
+  [ "$status:$output" = "9:" ]
+}
+
 @test "guard: clean committed change passes" {
   make_repo
   printf 'echo hello\n' >"$REPO/run.sh"
@@ -5143,7 +5166,7 @@ JSON
   [[ $output == *"FACTORY_REQUIRE_TEST is not a knob"* ]]
   rm "$REPO/.factory/env"
   # past the claim, a die in a subshell of the task's run is a task that stopped: 1, not 4
-  run bash -c 'source "$1"; FACTORY_PID=$$; trap "exit \$DIE_STATUS" USR1; need_all() { :; }; bd() { [[ $* != *ready* ]] || printf "[{\"id\":\"toy-b\"}]"; }; run_task() { local x; x=$(die boom); }; main next "$2"' _ "$BATS_TEST_DIRNAME/../factory" "$REPO"
+  run bash -c 'source "$1"; FACTORY_PID=$$; trap "exit \$DIE_STATUS" USR1; need_all() { :; }; herdr() { :; }; bd() { [[ $* != *ready* ]] || printf "[{\"id\":\"toy-b\"}]"; }; run_task() { local x; x=$(die boom); }; main next "$2"' _ "$BATS_TEST_DIRNAME/../factory" "$REPO"
   [ "$status" -eq 1 ]
   [[ $output == *"boom"* ]]
   # another factory next holds the lock: this one waits for it, then claims
@@ -5207,6 +5230,30 @@ JSON
   xargs -r kill <"$TMP/left"
   [ "$claimed" = toy-b ]
   [ "$status" -eq 0 ]
+}
+
+@test "claim_next: claims nothing from a checkout on no branch, nor, for a pull request, from one on a branch origin lacks" {
+  make_repo
+  add_origin
+  bd() {
+    printf '%s\n' "$*" >>"$TMP/bd.log"
+    case "$*" in
+      *ready*) printf '[{"id":"toy-b"}]' ;;
+      *show*) printf '{"id":"toy-b"}' ;;
+    esac
+  }
+  git -C "$REPO" checkout -q -b local-only
+  FACTORY_PR=1 run claim_next "$REPO"
+  [ "$status" -eq 1 ]
+  [[ $output == *"the task's base, local-only, is no branch on origin"* ]]
+  git -C "$REPO" checkout -q --detach
+  run claim_next "$REPO"
+  [ "$status" -eq 1 ]
+  [[ $output == *"$REPO is on no branch"* ]]
+  [ ! -e "$TMP/bd.log" ]
+  git -C "$REPO" checkout -q local-only
+  run claim_next "$REPO" # no pull request, no need of origin
+  [ "$output" = toy-b ]
 }
 
 @test "cmd_next: skips a ready task that builds on a branch not merged yet for the next one; none left is nothing ready" {
@@ -5906,9 +5953,14 @@ SH
   printf '%s refs/remotes/origin/docs/rain\n' "$(git -C "$REPO" rev-parse main)" >"$st/base" # after the pull request's rebase
   run context_of "$REPO"
   [ "${lines[-3]}" = docs/rain ]
+  git -C "$REPO" checkout -q --detach # on no branch: no base but a recorded one
   run context_of "$REPO"
   [ "${lines[-3]}" = docs/rain ]
   rm "$st/base" # a task from before bases were recorded
+  run context_of "$REPO"
+  [ "$status" -eq 1 ]
+  [[ $output == *"$REPO is on no branch"* ]]
+  git -C "$REPO" checkout -q work
   run context_of "$REPO"
   [ "${lines[-3]}" = work ]
 }

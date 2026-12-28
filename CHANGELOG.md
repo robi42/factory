@@ -18,6 +18,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `fy clean` deleted uncommitted changes in the worktree of a merged task. It now keeps such a
   task and says so. It also names the commit of each branch it deletes, by which to bring
   back commits that the pull request lacked.
+- `fy queue` claimed every ready task in turn and left them all in progress where none could
+  start: with Herdr's server down, from a checkout on no branch or, with `--pr`, on a branch
+  that is not on origin. All three are now checked before a task is claimed.
 - `--pr` ran the repo's pre-push hook as the run started, where Factory only checks that
   origin takes a push. The hook now runs for the push itself.
 

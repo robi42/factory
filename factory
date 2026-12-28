@@ -156,6 +156,19 @@ check_push() {
   fi
 }
 
+# check_run repo: what a run needs, checked before a bead is filed or claimed: a claimed one would
+# stay in progress as the run stops, and a queue would go on to claim the next, and so on.
+check_run() {
+  need_all "${RUN_TOOLS[@]}"
+  herdr agent list >/dev/null 2>&1 || die "herdr's server does not answer; start herdr first"
+  check_knobs
+  check_push "$1"
+}
+
+# need_branch repo branch: a task starts from the branch the repo's checkout is on, which git
+# calls HEAD where it is on none
+need_branch() { [[ $2 != HEAD ]] || die "$1 is on no branch, as at a tag or during a rebase, so a task has no base to start from; check one out"; }
+
 # check_base repo: a run that opens a pull request opens it against the task's base, which must
 # be a branch on origin; one merged and deleted there, say, would fail the pull request after
 # all the work. Checked as the task starts, before its bead is claimed.
@@ -3217,6 +3230,7 @@ task_context() {
     [[ $recorded == "$BASE" ]] || log "$TASK_ID keeps the base it started from, $recorded; the checkout is on $BASE"
     BASE=$recorded
   fi
+  need_branch "$1" "$BASE"
   BRANCH=$(branch_of "$1" "$TASK_ID")
   if [[ -z $BRANCH ]]; then
     slug=$(slugify "$TASK_TITLE")
@@ -4167,6 +4181,9 @@ claim_next() {
   dir=$(repo_state "$repo") || die "$repo is no git checkout"
   mkdir -p "$dir"
   base=$(git -C "$repo" rev-parse --abbrev-ref HEAD)
+  # what would stop each task after its claim
+  need_branch "$repo" "$base"
+  ((! FACTORY_PR)) || TASK_ID="" BASE=$base check_base "$repo"
   {
     if ! flock -n 9; then
       log "waiting for another factory next in $repo to claim its task"
@@ -4636,26 +4653,20 @@ main() {
     run)
       take_flags "$@"
       ((${#ARGS[@]} == 2)) || die "usage: factory run [--pr] [--auto] [--no-copilot] [--fresh] <repo> <bead-id | \"task title\">"
-      need_all "${RUN_TOOLS[@]}"
-      check_knobs
-      check_push "${ARGS[0]}"
+      check_run "${ARGS[0]}"
       run_task "${ARGS[0]}" "${ARGS[1]}"
       ;;
     next)
       take_flags "$@"
       ((${#ARGS[@]} == 1)) || die "usage: factory next [--pr] [--auto] [--no-copilot] [--fresh] <repo>"
-      need_all "${RUN_TOOLS[@]}"
-      check_knobs
-      check_push "${ARGS[0]}"
+      check_run "${ARGS[0]}"
       cmd_next "${ARGS[0]}"
       ;;
     queue)
       take_flags "$@"
       ((${#ARGS[@]} == 1 || ${#ARGS[@]} == 2)) && [[ ${ARGS[1]:-1} =~ ^[1-9][0-9]*$ ]] \
         || die "usage: factory queue [--pr] [--auto] [--no-copilot] [--fresh] <repo> [max]"
-      need_all "${RUN_TOOLS[@]}"
-      check_knobs
-      check_push "${ARGS[0]}"
+      check_run "${ARGS[0]}"
       cmd_queue "${ARGS[@]}"
       ;;
     tasks)
