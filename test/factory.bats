@@ -4499,6 +4499,12 @@ EOF
   [ "$status" -eq 0 ]
   [[ $output == *"planner is still working after 2 min"* ]]
   [[ ${lines[-1]} == idle ]]
+  # there by the time Factory looks, past the timeout: no stall
+  : >"$TMP/waits"
+  printf idle >"$TMP/state"
+  run wait_for planner 60000 idle "done"
+  [ "$status" -eq 0 ]
+  [[ ${lines[-1]} == idle ]]
   # past the timeout and not working: that is a stall
   : >"$TMP/waits"
   printf unknown >"$TMP/state"
@@ -4534,6 +4540,16 @@ EOF
   # only that wait: the rest of the turn is the agent's
   [ "$(jq -s '[.[] | select(.event == "question" and .agent == "planner")] | length' "$TMP/events.jsonl")" -eq 2 ]
   [ "$(jq -s '[.[] | select(.event == "question") | .secs] | max' "$TMP/events.jsonl")" -le 1 ]
+  # a block over by the time Factory looks: the turn goes on to its end all the same
+  : >"$TMP/waits"
+  herdr() {
+    case "$*" in
+      "agent get"*) printf '{"result":{"agent":{"agent_status":"working"}}}' ;;
+      "agent wait"*) printf 'x' >>"$TMP/waits" && printf '{"result":{"agent":{"agent_status":"done"}}}' ;;
+    esac
+  }
+  unblock planner
+  [ -s "$TMP/waits" ]
   # past the turn timeout, a question still open gets one reminder, and the wait goes on
   : >"$TMP/chunks"
   herdr() {
