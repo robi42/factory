@@ -48,10 +48,9 @@ sandbox, and the gate runs their code as you: [Sandboxing](#sandboxing) says how
 isolate a run. Whenever an agent stops for a question or an approval you get a Herdr toast.
 
 Status: early. Built and used by one person on Arch Linux, with Claude Max 20x and Codex
-on ChatGPT Plus; expect rough edges elsewhere. The first three tasks `fy stats` recorded,
-features of a Rust and Qt desktop app at 2,300 to 5,200 added lines each, were all
-merged. On average the agents worked on each for about 5 hours and read 213M tokens,
-nearly all of them cached.
+on ChatGPT Plus; expect rough edges elsewhere. By 28 December 2026, 44 tasks in three repos
+had gone through it, all of them merged. On average the agents worked on each for 3 hours
+40 minutes and read 125M tokens, nearly all of them cached.
 
 ## How a run goes
 
@@ -65,15 +64,16 @@ nearly all of them cached.
    objection in the last round still gets its revision.
 3. **Your approval.** You see the plan and the last review's verdicts; approve, send a
    note back, which starts the rounds over, ask for another review round, or abort.
-4. **Build.** The builder implements the plan and commits. A first turn that changes
-   nothing, as when the builder lacks code the plan builds on, hands the task over.
+4. **Build.** The builder implements the plan and commits. If it changes nothing, as when
+   it lacks code the plan builds on, Factory hands the task over: the run ends with a
+   toast, a comment on the bead says why, and `fy run` with its id takes it up again.
 5. **Gate and guardrails.** Factory runs the gate itself and checks the branch; a failure
-   goes back to the builder. If the builder's turn then changes nothing the failed
-   guardrails check, as when a locked signer refuses its commit, Factory has it ask you
-   what only you can settle, and if that changes nothing either, hands the task over and
-   names the checks.
-6. **Code review.** Codex and the planner each review the diff. Anything but two approvals
-   sends it back to step 4, up to `FACTORY_ROUNDS` times.
+   goes back to the builder. Where it cannot fix what the guardrails found, as when a
+   locked signer refuses its commit, it asks you (not under `--auto`); if nothing changes
+   then either, the task is handed over.
+6. **Code review.** Codex and the planner each review the diff; anything but two approvals
+   goes back to the builder. A failed gate, failed guardrails and an objection each use up
+   one of `FACTORY_ROUNDS` rounds; after the last, the task is handed over.
 7. **Your approval.** Look at the branch; approve, send a note back, which starts the
    rounds over, or abort.
 8. **Done.** Memories stored. With `--pr` the branch is rebased onto the base (the builder
@@ -108,23 +108,24 @@ nearly all of them cached.
    ```sh
    git clone https://github.com/robi42/factory.git ~/Projects/factory
    cd ~/Projects/factory                       # or wherever you keep repos
-   mise install                                # just, shfmt, shellcheck, bats, codespell, bd
+   mise install                                # uv, just, shfmt, shellcheck, bats, codespell, bd
    ln -s "$PWD/factory" ~/.local/bin/factory   # the name Factory's messages use
    ln -s "$PWD/factory" ~/.local/bin/fy        # the alias the agents, the dialogs and this README use
    ```
-3. Make `bd`, and `fy` for the `!fy` commands, resolve from a fresh login shell, because
-   Claude Code runs its commands from one: `bd` through mise's global config, `fy` through
-   `~/.local/bin` on that shell's PATH. Where a repo already has tasks from bd 1.2, on this
-   machine or another, follow [Moving a repo's tasks to bd 1.3](docs/bd-1.3.md) instead of
-   the first line below: bd 1.3 migrates what bd 1.2 then cannot read.
+3. Claude Code runs commands in a fresh login shell, so that shell must find `bd`, and `fy`
+   for the `!fy` commands: `bd` through mise's global config, `fy` through `~/.local/bin`
+   on its PATH. Where a repo already has tasks from bd 1.2, on this machine or another,
+   follow [Moving a repo's tasks to bd 1.3](docs/bd-1.3.md) instead of the first line
+   below: bd 1.3 migrates what bd 1.2 then cannot read.
    ```sh
    mise use -g github:gastownhall/beads@1.3.4   # the bd that Factory's mise.toml pins
    # in ~/.bash_profile, unless ~/.local/bin is on its PATH already:
    export PATH="$HOME/.local/bin:$PATH"
    ```
    Anything your gate needs (`just`, language toolchains) has the same requirement. Keep
-   `bd` at the version Factory pins: an older bd refuses a database a newer one has
-   migrated, so a release that moves the pin says in the changelog how to follow.
+   `bd` at the version Factory pins: 1.4 wants a repo's tasks migrated for good, and an
+   older bd then cannot read them. To update Factory, run `git pull && mise install` in its
+   checkout, between runs; the [changelog](CHANGELOG.md) says what else a release asks for.
 4. Check: `fy doctor` reports the tools a run, `fy next` and pull requests need, the git
    version, whether the Herdr server answers, the guardrails file, and whether `bd` and
    `fy` resolve from a login shell, with that `bd`'s version and whether it is the one
@@ -172,12 +173,12 @@ fy run     ~/src/app "Fix flaky login test"  # a one-off, also filed as a bead
 fy queue   ~/src/app                         # work through everything that is ready
 fy queue   ~/src/app 3                       # ...at most three tasks
 fy next    --pr --auto ~/src/app             # open a PR when approved; skip both approvals
-fy run     --fresh ~/src/app ap-k3x          # rerun from scratch instead of resuming
+fy run     --fresh ~/src/app ap-k3x          # plan and build again, on the commits it has
 
 # while a run waits for your approval: its dialog in the agent's pane, or from any terminal
 fy approve ~/src/app ap-k3x                  # add --allow-protected when the plan must touch protected files
-fy reject  ~/src/app ap-k3x 'keep it in one module'
-fy abort   ~/src/app ap-k3x
+fy reject  ~/src/app ap-k3x 'keep it in one module'  # a note: it comes back revised
+fy abort   ~/src/app ap-k3x                  # end the run; fy run takes the task up again
 
 # ...or in any of the task's panes that shows no dialog, where the task is the one there
 !fy approve
@@ -186,28 +187,29 @@ fy abort   ~/src/app ap-k3x
 # afterwards
 fy pr      ~/src/app ap-k3x                  # check, push and open a PR for a branch a run left behind; needs its builder agent alive
 fy pr      --no-copilot ~/src/app ap-k3x     # ...without the Copilot review
-fy clean   ~/src/app                         # drop workspaces, worktrees and branches of merged tasks
+fy clean   ~/src/app                         # drop workspaces, worktrees and local branches of merged tasks
 fy clean   ~/src/app ap-k3x --force          # ...or of one task you abandoned
 fy check   <worktree> main                   # gate + guardrails on a branch, no agents
 fy stats   ~/src/app                         # how its tasks went: rounds, failures, notes
 fy status                                    # live Factory agents in Herdr
 ```
 
-`fy init` writes a short `AGENTS.md` (with `CLAUDE.md` linking to it) only when a repo
-has neither. Keep it to what the code cannot tell a new engineer: how to verify, layout
-where not obvious, rules and reasons. Workflow lives in the prompts, not there.
+In the `AGENTS.md` that `fy init` starts, write only what the code cannot tell a new
+engineer: how to verify, layout where not obvious, rules and reasons. Workflow lives in the
+prompts.
 
 ### Parallel tasks
 
 Run several tasks at once by starting `fy next` (or `fy run`) in separate terminals or
 Herdr panes. Each task has its own worktree, workspace and agents; `fy next` claims its
 bead atomically, so two starts never pick the same one. `fy queue` itself is sequential
-on purpose: one approval prompt at a time per terminal is enough. Watch for two things when
+on purpose: one approval prompt at a time per terminal is enough. A task that fails, is
+aborted or is handed over does not end the queue; Ctrl-C does. Watch for two things when
 running in parallel: heavy gates compete for CPU, and branches that touch the same files
 get rebased when their pull request is opened, conflicts going to the builder, so the
 second one pays for the overlap.
 
-### The human gates
+### Questions and approvals
 
 Each approval asks you in a question dialog in the agent's pane, the planner's for the
 plan and the builder's for the build: pick Approve or Abort (for the plan also Approve,
@@ -223,14 +225,14 @@ does: in Factory's terminal, at its prompt; from any terminal, as
 task's panes that shows no dialog, which Claude Code and Codex run as a shell command
 rather than through the agent: `!fy approve`, `!fy reject '<note>'`, `!fy abort`. A shell
 reads such a command before Factory does, so put a note in single quotes, which keep
-backticks and `$` as typed; write an apostrophe in them as `'\''`. An agent that runs
-without Factory's dialog hook, one an older Factory started or one Herdr restored while
-the run went on, shows no dialog: answer in one of these ways. A run without a terminal
-waits for the dialog or the commands, which say so when nothing waits for them. The
-agents point you to these commands when you tell them a decision in words, and may not
-run them themselves. `--auto` skips both approvals; the planner's questions still wait for
-your answer. For runs nobody watches, run Factory as a user of its own
-(`extras/factory-user/`).
+backticks and `$` as typed; write an apostrophe in them as `'\''`. An agent Herdr restored
+while the run went on shows no dialog: answer in one of these ways. A run without a
+terminal waits for the dialog or the commands, which say so when nothing waits for them.
+The agents point you to these commands when you tell them a decision in words, and may not
+run them themselves. Abort ends the run, not the task: `fy run <repo> <bead-id>` takes it
+up again, and `fy clean <repo> <bead-id> --force` drops it. `--auto` skips both approvals;
+the planner's questions still wait for your answer. For runs nobody watches, run Factory as
+a user of its own (`extras/factory-user/`).
 
 Every answer you give on a task, the planner's questions included, is recorded: in
 Factory's state for the task, which the planner reads as `.factory/run/decisions.md`, as a
@@ -241,10 +243,10 @@ asks you in its own question dialog, with options where they help, and goes on w
 answers; a toast tells you it waits for your input, and it waits as long as you need. If
 you dismiss the dialog, Factory has the planner plan with stated assumptions, which you
 see at approval; its Chat about this option does not wait for a chat either, so discuss
-the plan at approval or revise it with a note. It also offers to cut a task that is several
-features in one. If you agree, the bead becomes the first part, which the run goes on with,
-its old text kept in a comment; each further part gets a bead that waits for the one
-before it, for `fy next` once that is merged.
+the plan at approval or revise it with a note. Except under `--auto`, it also offers to cut
+a task that is several features in one. If you agree, this bead becomes the first part, its
+old text kept in a comment, and the run goes on with that; each other part gets a bead of
+its own, which `fy next` takes once the part before it is merged.
 
 **Plan approval.** Factory prints the plan, how the last review round of it went, whether
 the plan changed since, and where the round's notes are, and waits; the planner's dialog
@@ -275,16 +277,17 @@ pane after Esc on its dialog, first if you like.
 **Merge.** On approval the bead is closed, unless bd keeps it open for an open blocker or
 child, which Factory then tells you, and you get a toast; the branch, named
 `factory/<bead-id>-<title-slug>` and checked out under Herdr's worktree directory as
-`<repo>/factory-<bead-id>`, is yours to merge. Otherwise the bead stays in progress
-with a comment saying why, and the workspace stays open. Once merged (squash merges count
-when the pull request shows as merged), `fy clean` removes the workspace, worktree and
-branch and Factory's state for the task, and closes the bead. It judges a branch merged
-against the base the task kept. A task whose bead is still open is kept unless its pull
-request shows as merged; close the bead, or drop the task with `fy clean <repo> <bead-id>
---force`. Until a task's branch is merged, the tasks it blocks in bd wait for it: bd has
-them ready once its bead is closed, but they would start without its code, so `fy next`
-and `fy queue` skip them, naming its pull request, and `fy run` stops on one before
-claiming its bead.
+`<repo>/factory-<bead-id>`, is yours to merge. A task handed over, aborted or interrupted
+stays in progress, its workspace open, and a comment on the bead says why; a run that stops
+on an error leaves no comment: its terminal says why. Once merged (squash merges count
+when the pull request shows as merged), `fy clean` removes the workspace, the worktree, the
+local branch and Factory's state for the task, and closes the bead; a pushed branch stays
+on origin. It judges a branch merged against the base the task kept. A task whose bead is
+still open is kept unless its pull request shows as merged, and so is one whose worktree
+holds uncommitted changes. Close the bead or clear the worktree, or drop the task with
+`fy clean <repo> <bead-id> --force`. A task that this one blocks in bd waits for the merge,
+not only for the bead to close, as it would start without the code: `fy next` and `fy queue`
+skip it, naming the pull request, and `fy run` stops on it.
 
 ### Pull requests and Copilot
 
@@ -299,25 +302,22 @@ earlier reviews too, gates, pushes, posts one summary comment and resolves the t
 addressed, and asks again, up to `FACTORY_COPILOT_ROUNDS` times, until a review of the
 head commit is clean or recommends approval (its nits left open), or until the builder
 answers a round without changing anything. Copilot never approves formally, only in its
-review text. Fixes that do not reach the pull request, left uncommitted when the signer
-was locked, or failing the gate, hand the task over instead of closing it; `fy pr` checks
-and pushes them once they are committed. `--no-copilot` (or `FACTORY_COPILOT=0`) turns it
-off.
+review text. When the rounds run out, or no review comes within 15 minutes, the task is
+done all the same, and the bead's comment says so. Fixes that do not reach the pull
+request, left uncommitted when the signer was locked, or failing the gate, hand the task
+over instead of closing it; `fy pr` checks and pushes them once they are committed.
+`--no-copilot` (or `FACTORY_COPILOT=0`) turns it off.
 
 Last, the pictures and videos the builder saved of the result go on the pull request as a
 comment; a rerun adds those that are new or changed. An upload cannot be taken back, and on
 a public repo everyone can see it.
 
-A run with `--pr` checks at its start, before it claims a bead, that origin takes a push
-without a prompt (a dry-run push, which sends nothing), so that a missing credential stops
-it there rather than at the push hours later. A base that is no branch on origin, such as
-one merged and deleted there, stops it too, before `fy run` claims its bead; `fy next` and
-`fy queue` have claimed theirs by then. The run stops before the rebase when origin's base
-does not hold the commit the branch was measured from, such as a commit on your base
-branch that you have not pushed. Factory pushes exactly the commit the gate and the
-guardrails passed on. A branch that moved on since, as by a fixup you committed by hand,
-is checked again before the push, by `fy pr` and by a rerun, which also takes the build
-through another round of reviews and your approval.
+A run with `--pr` checks at its start that origin takes a push without a prompt (a dry run,
+which sends nothing) and has the task's base as a branch, so that neither stops it hours
+later. Push your own commits on the base branch before it ends: a branch built on ones
+origin lacks gets no pull request. Factory pushes exactly the commit the gate and the
+guardrails passed on; a later one, such as a fixup you committed by hand, is checked first,
+by `fy pr` and by a rerun, which also takes it through review and your approval again.
 
 <br clear="all">
 
@@ -337,16 +337,14 @@ asks for them), and `env.sh` (the PATH the panes' shells start with).
 Factory keeps what you decide, and how far the run got, out of the worktree, in its own
 state for the task:
 `${XDG_STATE_HOME:-~/.local/state}/factory/tasks/<repo>-<hash>/<bead-id>/` holds your
-answers and waiver, the resume point (`state`, which `--fresh` clears), `base`, the
-commit the branch is measured from, which a rerun keeps, and `gate-pass`, the commit the
-gate last passed on with nothing else in the worktree, its log and its command: a rerun
-skips the gate on that commit; remove the file to have the gate run again. `fy clean`
-removes the directory with the task. Beside the tasks' state, `events.jsonl` keeps what
-the runs of the repo's tasks did, a JSON line an event: the runs, each with the agents'
-models and the versions of Factory, Herdr, Claude Code and Codex it started on, the
-agents' turns, the limits and outages they waited out, the gate, the guardrails, the
-reviewers' verdicts and your answers, with the time each took and the tokens the agents
-used. `fy clean` leaves it, and `fy stats` sums it up.
+answers and the protected paths you allowed, the resume point (`state`), the commit the
+branch is measured from (`base`), and the gate's last pass (`gate-pass`: remove it to have
+the gate run again on that commit). `fy clean` removes the directory with the task. Beside
+the tasks' state, `events.jsonl` keeps what the runs of the repo's tasks did, a JSON line an
+event: the runs, each with the agents' models and the versions of Factory, Herdr, Claude
+Code and Codex it started on, the agents' turns, the limits and outages they waited out, the
+gate, the guardrails, the reviewers' verdicts and your answers, with the time each took and
+the tokens the agents used. `fy clean` leaves it, and `fy stats` sums it up.
 
 ### Stats
 
@@ -368,15 +366,11 @@ run left, and compare the two rows.
 There is no daemon and no protocol: one foreground Bash process per task talks to Herdr
 over its socket CLI. It creates the worktree workspace and panes, starts `claude` and
 `codex` in them, sends each prompt with `herdr agent prompt`, and waits on Herdr's agent
-lifecycle (`working`, `idle`, `blocked`). It reads an agent's screen only for dialogs: the
-startup dialogs it clears, and Claude Code's question dialogs, which Herdr's detection
-rules can take for an idle agent, so that it neither types into one nor counts it as the
-end of a turn. It also waits for the prompt box of an agent it restarted, which Herdr
-reports ready while its session still loads. Handoffs between roles are files in the
-worktree's `.factory/run/`: the plan, the reviews with a verdict line, the gate log. Each
-agent also replies with what it wrote, so its pane shows the plan or the review; a review
-ends with its step and round (`PLAN REVIEW round 1`, `CODE REVIEW round 2`) above the
-verdict. Factory never trusts an agent's word for "done": it checks the file exists, runs
+lifecycle (`working`, `idle`, `blocked`). What Herdr does not tell, it reads itself: open
+dialogs from the agent's screen, errors and token counts from the agent's own session.
+Handoffs between roles are files in the worktree's `.factory/run/`: the plan, the reviews
+with a verdict line, the gate log. Each agent also replies with what it wrote, so its pane
+shows it. Factory never trusts an agent's word for "done": it checks the file exists, runs
 the gate itself, and inspects the diff.
 
 Because the state is the worktree, Beads and Factory's own state for the task (see Run
@@ -387,31 +381,28 @@ adopts the agents still alive in it, starts any that is gone (its CLI quit, as f
 switch of accounts) again in its own pane with a new session, and picks up after the last
 completed milestone: a written plan, at its next review round; a reviewed plan waiting for
 your approval; an approved plan; or an approved build, reusing an open pull request, and
-checked again first if the branch has moved on since. `--fresh` starts over. A new task
-starts from your checkout's branch, its base, or from origin's copy of it where yours is
-only behind, so that it has what was merged on origin since you last pulled. A rerun keeps
-the task's base, whatever branch your checkout is on by then; `--fresh` takes the
-checkout's anew. After a restart of Herdr's server (a reboot, an update), Herdr brings the
-agents back with their sessions but without the arguments Factory started them with; the
-rerun starts each such agent again with them, its session resumed, so it keeps its
-effort, model, permissions and dialog hook. Where Codex's background server still holds
-the reviewer's session, as it does for 30 minutes after the Codex in it quits, the
-reviewer goes on in a fork of the session, which keeps its history.
+checked again first if the branch has moved on since. `--fresh` plans and builds again, on
+the branch with the commits it has; your answers stay too. A new task starts from your
+checkout's branch, its base, or from origin's copy of it where yours is only behind, so
+that it has what was merged on origin since you last pulled. A rerun keeps the task's base,
+whatever branch your checkout is on by then; `--fresh` takes the checkout's anew. After a
+restart of Herdr's server (a reboot, an update), rerun the task: Herdr brings the agents
+back without Factory's model, effort, permissions and dialogs, and the rerun starts each
+again with them, its session kept.
 
-Known startup dialogs (trust prompts, Codex's hook review and transcript overlay) are
-cleared from the screen automatically, and a pane whose shell swallowed the startup command
-gets a Ctrl-C and a retry; a block it does not recognise becomes a toast, and long waits
-print a heartbeat every five minutes so a thirty-minute gate is visibly a wait, not a hang.
+Known startup dialogs (trust prompts, Codex's transcript overlay, and its review of new
+hooks, which stay off) are cleared from the screen automatically, and a pane whose shell
+swallowed the startup command gets a Ctrl-C and a retry; a block it does not recognise
+becomes a toast, and long waits print a heartbeat every five minutes so a thirty-minute
+gate is visibly a wait, not a hang.
 An agent still working, or waiting for your answer, after an hour gets you a toast and more
 time; only a turn that has stalled by then fails the run.
 
 A usage limit, a broken connection or a failing service ends an agent's turn, but not the
-run: Factory reads the error from the agent's session, tells you, and has the agent go on
-where it stopped once the limit is reset, or after a minute and then less and less often
-until it works. An agent that has gone on meanwhile, by itself, as Claude Code does after a
-limit, or because you prompted it, is not prompted again. One you quit, as Codex needs for a
-switch of accounts, ends the run, and a rerun starts it anew. A lost login, or a model your
-account lacks, stops the run by name: waiting would not help.
+run: Factory tells you, and has the agent go on where it stopped once the limit is reset,
+or after a minute and then less and less often until it works. If you quit the agent
+meanwhile, as Codex needs for a switch of accounts, the run ends, and a rerun starts the
+agent anew. A lost login, or a model your account lacks, stops the run at once and says so.
 
 ## The gate
 
@@ -433,11 +424,9 @@ After each build or revision the gate runs in the worktree, output to
 last forty lines and one round to fix, rerun and commit. Guardrails run only after the
 gate passes, and reviews only after both: the reviewers read the gate's log instead of
 running the gate again. Before the bead is closed Factory checks again that the gate
-passed on the branch's tip and that the guardrails hold.
-The gate does not run again on a commit it already passed on, as on a rerun, while its
-command is the same and the worktree had no file changed or added, nor an ignored one at a
-protected path, when it passed and has none now: Factory says so, and that round's log
-names the one of the pass.
+passed on the branch's tip (`ungated` in `fy stats` when not) and that the guardrails hold.
+The gate does not run again, as on a rerun, on a commit it passed on with nothing else in
+the worktree changed, unless its command is another; Factory says so.
 
 ### What belongs in a gate
 
@@ -457,8 +446,7 @@ Everything language-specific, and everything you would otherwise have to say in 
 Three properties matter more than the tool list. The gate must fail loudly or not at
 all: a missing tool is a failure, never a skip. It must run the same way locally and in
 CI, so the agents cannot pass here and fail there. And it should be fast enough to run
-after every build round, or split into a fast part and a full part the way `bin/test`
-and `bin/check-fast` do in a well-kept repo.
+after every build round, as Factory runs all of it each time.
 
 ### A good starting point
 
@@ -477,46 +465,37 @@ need any, since it runs the gate itself on the committed branch; but a repo's ho
 for the builder's commits, because worktrees share them, and fast ones give the builder
 feedback before the gate does. Keep them fast and leave the slow checks to the gate.
 
-Factory stays language-agnostic; whatever the gate says is done, is done.
-
 ## Guardrails
 
 Where the gate asks "does it work", the guardrails ask "was it done honestly". They are
 Factory's own checks, language-agnostic and the same for every repo, run on the branch
-after the gate passes and before review. They, the reviewers and the build's approval read
-the branch from where it forks off its base, a commit Factory records and moves on only
-when it rebases the branch for a pull request, or when the branch took in newer commits of
-its base that origin holds; a base ref that no longer holds that commit, as when your
-`main` was rewritten, stops the run. Newer commits only your `main` holds, as a fix of
-yours the builder merges before you push it, are measured from on each check but not
-recorded, as in a repo without an origin: rewriting that fix stops nothing, and until the
-builder merges `main` again the branch's copy of the old fix counts as its own. Each
-check's name, as `fy stats` and a hand-over give it, follows it in parentheses.
+after the gate passes and before review. They, the reviewers and your approval read what
+the branch adds to its base; a base that no longer holds the commit the branch started
+from, as when your `main` was rewritten, stops the run. Each check's name, as `fy stats`
+and a hand-over give it, follows it in parentheses.
 
 - No added line matches `guardrails.txt` (`lines`): suppressions such as `noqa` or
-  `eslint-disable`, skipped tests, `|| true`, and `+Subproject commit`, the line of a
-  submodule added or pointed at another commit, which is yours to do after the merge.
-  Adapted from [AI Guardrails](https://github.com/florianbuetow/ai-guardrails). A repo's
-  own `.factory/guardrails.txt` replaces the list: copy the default and edit it. A pattern
-  sees each added line of a text file outside `.factory/` with diff's `+` in front (`^\+`
-  anchors it); a renamed file's lines count only where it changed, a binary file has
-  none, and a pattern grep cannot read fails the check.
+  `eslint-disable`, skipped tests, `|| true`, and a submodule added or moved to another
+  commit, which is yours to do after the merge. A repo's own `.factory/guardrails.txt`
+  replaces the list: copy the default, whose head says how to write a pattern, and edit it.
+  What the repo's `.gitattributes` keeps out of diffs, as a generated file, is not read.
 - A change to code files also touches a test file (`tests`; `FACTORY_REQUIRE_TESTS=0`
-  relaxes it). In Rust a `#[test]` or an assertion added to the changed file will do; a
+  turns it off). In Rust a `#[test]` or an assertion added to the changed file will do; a
   branch that only deletes or moves files needs none.
 - At least one commit, no build artifact committed, and nothing uncommitted but in
   `.factory/run/` or your own `.factory/env` in the repo's main checkout (`commits`,
-  `artifacts`, `clean`); a task whose checkout reads as changed stops before any agent
-  works.
-- No protected path changed: `.factory/` but `.factory/run/`, and each pathspec in
-  `.factory/protected`, where a line git cannot read fails the check (`protected`). You
-  waive it at plan approval for the paths the plan names, as when a task adds the gate.
-- No ignored file at a protected path, which the gate would read unseen, such as an
-  ignored `.mise.local.toml`, waiver or not (`ignored`).
-- No symlink to a place the branch does not hold, waiver or not; one to a directory, the
-  worktree's top included, only with the waiver, as a path the plan names (`symlinks`).
-- Nothing committed in `.factory/run/` (`run_dir`), and a diff git can read (`readable`).
-- A worktree git reads as the top of its checkout (`top`), one the task repo lists.
+  `artifacts`, `clean`); a task whose worktree reads as changed from the start stops before
+  any agent works.
+- No protected path changed (`protected`): `.factory/` but `.factory/run/`, and what you
+  list in `.factory/protected`, a git pathspec a line: whatever else steers the gate, such
+  as `justfile`, `mise.toml` or a lint config. At plan approval you can allow the ones the
+  plan names, as when a task adds the gate; under `--auto` nobody can.
+- No ignored file at a protected path, which the gate would read unseen, such as a
+  `.mise.local.toml` on that list, allowed or not (`ignored`).
+- No symlink to anything the branch does not hold, allowed or not; one to a directory only
+  where the plan names it and you allowed it (`symlinks`).
+- Nothing committed in `.factory/run/` (`run_dir`), a diff git can read (`readable`), and no
+  git config that points git at another checkout (`top`).
 - The planner and the reviewers leave the code untouched: what one of their turns changes,
   an ignored file at a protected path included, is sent back once, and a turn that commits
   or checks out stops the run.
@@ -533,8 +512,7 @@ filesystem without executable bits, where every executable file reads as changed
 
 Only the Codex reviewer runs in a sandbox, Codex's `workspace-write`: its commands write
 only in the worktree, the repo's `.beads` and temp dirs, have no network, and it never
-asks to run one outside. It needs no more, as reviewers read the gate's log rather than
-run the gate.
+asks to run one outside.
 
 The planner and the builder run as you, in Claude Code's auto mode
 (`FACTORY_CLAUDE_PERMISSIONS`), whose classifier blocks actions it judges risky, and with
@@ -559,7 +537,7 @@ holds only the credentials a run needs, as `extras/factory-user/` sets up.
 | `FACTORY_PLAN_EFFORT` | `max` (`low`, `medium`, `high`, `xhigh`, `max`) |
 | `FACTORY_BUILD_EFFORT` | `xhigh` (the same levels) |
 | `FACTORY_REVIEW_EFFORT` | `xhigh` (the same levels, and `ultra`) |
-| `FACTORY_PLAN_ROUNDS` | `5` plan review rounds (always at least one); a note of yours starts them over |
+| `FACTORY_PLAN_ROUNDS` | `5` plan review rounds; a note of yours starts them over |
 | `FACTORY_ROUNDS` | `3` build / review rounds; a note of yours starts them over |
 | `FACTORY_CLAUDE_PERMISSIONS` | `auto` (any Claude Code permission mode) |
 | `FACTORY_GATE` | discovered: `.factory/gate`, then the repo's convention |
@@ -569,7 +547,7 @@ holds only the credentials a run needs, as `extras/factory-user/` sets up.
 | `FACTORY_COPILOT` | `1`; `0` skips the Copilot review loop (`--no-copilot`) |
 | `FACTORY_COPILOT_ROUNDS` | `3` Copilot review rounds |
 | `FACTORY_BD_PUSH` | `1`: push the Beads database to its sync remote after tasks, adds, PRs and cleans |
-| `FACTORY_FRESH` | `0`; `1` starts over instead of resuming (`--fresh`) |
+| `FACTORY_FRESH` | `0`; `1` plans and builds again instead of resuming (`--fresh`) |
 | `FACTORY_WORKSPACE_SCRIPT` | none; a command run once in each workspace Factory makes for a task (see Optional extras) |
 
 `fy help` prints the current values, and `fy help <repo>` those with the repo's
@@ -635,7 +613,8 @@ Codex has no language server support; the gate covers that side.
 indexes a checkout into a local symbol graph that all agents query through one MCP tool,
 which saves many file-by-file reads on big repos; on small ones the language servers above
 already cover it. `codegraph install` wires it into both `claude` and `codex`. Its index is
-per checkout and is not built on its own, so give each Factory worktree one, for instance
+per checkout and is not built on its own. Add `.codegraph/` to the repo's `.gitignore`, or
+the index fails the `clean` guardrail, and give each Factory worktree one, for instance
 from a Claude Code `SessionStart` hook or the first line of your gate:
 
 ```sh
@@ -691,9 +670,7 @@ name. Herdr's defaults frame every pane: set `pane_outer_borders = true` and
 
 **Herdr agent integrations.** `herdr integration install claude` switches Herdr from
 screen heuristics to hook-based state for Claude Code, which makes idle and blocked
-detection more reliable; `codex` did so for Codex until Herdr 0.9.5, which reads Codex's
-screen again. Factory handles the known startup dialogs either way, and hands
-one it cannot clear to you, waiting for your answer as long as you need.
+detection more reliable. Codex needs none: Herdr, from 0.9.5 on, reads its screen.
 
 **Beads housekeeping.** `fy init` sets `beads.role` so Beads stops warning, and gives the
 beads a short prefix from the repo's name: the initials of several words (AllesBuien
@@ -726,9 +703,9 @@ public. `bd bootstrap --yes` in a fresh clone then takes the tasks from the priv
 for anyone with access to it.
 
 **Rendered Markdown at the prompts.** With [glow](https://github.com/charmbracelet/glow) on
-your PATH, the plan is rendered in the terminal instead of
-printed as-is. The look is glow's own: its config (`glow config`) picks the style, a
-built-in one or a JSON of your own, for example a Nord one to match your terminal theme.
+your PATH, the plan is rendered in the terminal instead of printed as-is. The look is glow's
+own: its config (`glow config`) picks the style, a built-in one or a JSON of your own, for
+example a Nord one to match your terminal theme.
 
 **Tabs of your own beside the agents.** `FACTORY_WORKSPACE_SCRIPT` names a command, set in
 your environment or a repo's `.factory/env`, that Factory runs once in each workspace it
@@ -747,7 +724,7 @@ export FACTORY_WORKSPACE_SCRIPT=~/Projects/factory/extras/workspace-tabs/tabs
 
 ## Why so lean
 
-Factory is a single Bash script of about four thousand lines, and that is the point.
+Factory is a single Bash script of under five thousand lines, and that is the point.
 Current models plan, build and review well when given a clear task, a real codebase and
 a hard definition of done; what they need from a harness is less than the frameworks of
 a year ago assumed. So Factory bets on a few things:
@@ -762,12 +739,12 @@ a year ago assumed. So Factory bets on a few things:
 - **Two model families over one.** A second reviewer from a different family catches
   different mistakes, at the cost of one extra turn. Beyond two, returns diminish and
   dialogs multiply.
-- **Your own tools over a toolbox.** The agents are plain `claude` and `codex` sessions;
-  every skill, MCP server and hook you already use applies. Factory itself adds only its
-  settings to the planner's and the builder's sessions (`--settings`): the dialog hooks
-  and a deny rule for `git push`, `gh` and Factory itself.
+- **Your own tools over a toolbox.** The agents are plain `claude` and `codex` sessions
+  with every skill, MCP server and hook you already use; Factory adds only its dialog hooks
+  and a deny rule for `git push`, `gh` and itself.
 - **Humans at the points that matter.** Approving the plan, approving the build, and
-  merging. Everything in between runs on its own, and every stop becomes a toast.
+  merging. Everything in between runs on its own, and a toast tells you when a run waits
+  for you, hands its task over or is done.
 - **State in the repo's orbit.** Tasks and memories live in Beads beside the code and
   travel with the Git remote; run artifacts live in the worktree and disappear with it.
 
@@ -808,7 +785,7 @@ more than a fix, open an issue before a pull request. A pull request has to pass
 ## Develop
 
 ```sh
-just ci      # shfmt, shellcheck, bash -n, guardrails applied to ourselves, codespell, bats
+just ci       # shfmt, shellcheck, bash -n, guardrails applied to ourselves, codespell, bats
 just outdated # the tools in mise.toml that have newer releases, to check before a release
 ```
 

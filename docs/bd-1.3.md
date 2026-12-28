@@ -25,8 +25,8 @@ Where the tasks never reached the remote, as with `FACTORY_BD_PUSH=0`, bd 1.3 wi
 migrate them on its own and blocks writes: instead of steps 2 to 4, run `bd migrate --force`
 and `bd recompute-blocked` in the repo, and push nothing.
 
-Run no `bd compact` or `bd flatten` in the clones of step 4, or any cloned later, till a
-coming bd release restores their tasks' change history
+Run no `bd compact` or `bd flatten` in the clones of step 4, or any cloned later: they delete
+what bd 1.4, which Factory has not moved to yet, restores the tasks' change history from
 ([beads#7039](https://github.com/gastownhall/beads/issues/7039)).
 
 If a clone gets stuck anyway:
