@@ -2278,7 +2278,7 @@ cut_rule() {
   [[ $FACTORY_APPROVAL == ask ]] || return 0
   cat <<P
 
-If the task is several features in one, more than one careful review can take in, and they can be built and merged one after the other, ask the human first whether to cut it: one question of that tool, header "Cut task", naming the parts in order, a line each, options "Cut it" and "Keep it whole". If they agree, write each part as a task of its own, with all that concerns it, to $RUN_DIR/parts/1.md, 2.md and so on, its title on the first line. Then plan the first part only: once your turn ends, that part is this task, and Factory files the others.
+If the task is several features in one, too much for one careful review, and they can be built and merged one after the other, ask the human first whether to cut it: one question of that tool, header "Cut task", naming the parts in order, a line each, options "Cut it" and "Keep it whole". If they agree, write each part as a task of its own, with all that concerns it, to $RUN_DIR/parts/1.md, 2.md and so on, its title on the first line. Then plan the first part only: once your turn ends, that part is this task, and Factory files the others.
 P
 }
 
@@ -2345,7 +2345,7 @@ P
 # guard_ask_prompt: after a turn on the guardrails' findings that changed nothing they check
 guard_ask_prompt() {
   cat <<P
-Nothing the guardrails check has changed since. If only the human can settle it, as when a commit cannot be signed until they unlock the signer, ask them with your AskUserQuestion tool, a long question in short paragraphs, and finish the work once they have answered; else fix it now. Reply with just DONE.
+Your last turn changed nothing the guardrails check. If only the human can settle it, as when a commit cannot be signed until they unlock the signer, ask them with your AskUserQuestion tool, a long question in short paragraphs, and finish the work once they have answered; else fix it now. Reply with just DONE.
 P
 }
 
@@ -2491,7 +2491,7 @@ rebase_fix_prompt() {
   cat <<P
 Rebasing this branch onto $1 stopped on conflicts in:
 $2
-Resolve them so both sides' intent survives, git add the files, and run git rebase --continue until the rebase is done (repeat if it stops again). Do not skip commits or abort. Then run the gate: $GATE
+Resolve them so both sides' intent survives, git add the files, and run git rebase --continue until the rebase is done. Do not skip commits or abort. Then run the gate: $GATE
 Commit anything the gate needed. Reply with just DONE.
 P
 }
@@ -2500,7 +2500,7 @@ P
 copilot_fix_prompt() {
   cat <<P
 GitHub Copilot reviewed the pull request and left the comments in $RUN_DIR/copilot-$1.md (file:line: comment).
-Fix what is right. For anything you disagree with, say why in $RUN_DIR/copilot-$1-response.md instead.
+Fix what they are right about. For any you disagree with, say why in $RUN_DIR/copilot-$1-response.md instead.
 The gate must pass: $GATE
 Commit; do not push. Reply with the content of copilot-$1-response.md if you wrote it, else with just DONE.
 P

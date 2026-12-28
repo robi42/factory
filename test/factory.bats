@@ -2861,13 +2861,13 @@ IN
   [ "$STALLED" = "the guardrails failed (clean commits) and the builder's turn after that changed nothing they check" ]
   [ "$(grep -c '^gated$' "$TMP/out")" -eq 1 ]
   [ "$(grep -c "asked builder: Factory's guardrails rejected" "$TMP/out")" -eq 1 ]
-  [ "$(grep -c "asked builder: Nothing the guardrails check has changed" "$TMP/out")" -eq 1 ]
+  [ "$(grep -c "asked builder: Your last turn changed nothing" "$TMP/out")" -eq 1 ]
   # nobody is there to ask when the run approves by itself
   git -C "$REPO" checkout -q -- run.sh
   FACTORY_APPROVAL=auto
   build_phase "$TMP" >"$TMP/out" 2>&1
   [ -n "$STALLED" ]
-  run -1 grep -q "asked builder: Nothing the guardrails check has changed" "$TMP/out"
+  run -1 grep -q "asked builder: Your last turn changed nothing" "$TMP/out"
   FACTORY_APPROVAL=ask
   # the human, asked, unlocks the signer, and the commit goes in: the rounds go on
   git -C "$REPO" checkout -q -- run.sh
@@ -2875,7 +2875,7 @@ IN
     printf 'asked %s: %.40s\n' "$1" "$2"
     case $2 in
       "Task "*) printf 'echo more\n' >>"$WT/run.sh" ;;
-      "Nothing the guardrails check"*) git -C "$WT" commit -qam more ;;
+      "Your last turn changed nothing"*) git -C "$WT" commit -qam more ;;
     esac
   }
   build_phase "$TMP" >"$TMP/out" 2>&1
@@ -2894,7 +2894,7 @@ IN
   [ "$ROUND" -eq 2 ]
   [ "$VERDICT" = APPROVE ]
   [ -z "$STALLED" ]
-  run -1 grep -q "asked builder: Nothing the guardrails check has changed" "$TMP/out"
+  run -1 grep -q "asked builder: Your last turn changed nothing" "$TMP/out"
 }
 
 @test "build_phase: a first turn on the plan that changes nothing hands over before any round; a resumed one goes on to the gate" {
