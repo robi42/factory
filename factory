@@ -1911,24 +1911,14 @@ rebase_onto_base() {
   printf '%s %s\n' "$onto" "refs/remotes/origin/$BASE" >"$TASK_STATE/base"
 }
 
-# pr_checks -> markdown bullets describing what the run directory proves
+# pr_checks -> markdown bullets for the pull request: the gate, which passed or raise_pr would not
+# have got here, the verdict of each review, and the protected paths the human allowed
 pr_checks() {
-  local d="$WT/$RUN_DIR" f gates reviews
-  shopt -s nullglob
-  gates=("$d"/gate-*.log)
-  reviews=("$d"/review-*.md)
-  shopt -u nullglob
-  if ((${#gates[@]})); then
-    f=$(printf '%s\n' "${gates[@]}" | sort -V | tail -n1)
-    printf -- '- Gate %s passed (%s)\n' "\`$GATE\`" "$(basename "$f" .log)"
-  else
-    printf -- '- Gate: not run by Factory\n'
-  fi
-  if ((${#reviews[@]})); then
-    while IFS= read -r f; do
-      printf -- '- %s: %s\n' "$(basename "$f" .md)" "$(verdicts "$f")"
-    done < <(printf '%s\n' "${reviews[@]}" | sort -V)
-  fi
+  local f
+  printf -- '- Gate %s passed\n' "\`$GATE\`"
+  while IFS= read -r f; do
+    printf -- '- %s: %s\n' "$(basename "$f" .md)" "$(verdicts "$f")"
+  done < <(find "$WT/$RUN_DIR" -maxdepth 1 -name 'review-*.md' | sort -V)
   waived && printf -- '- Protected paths allowed by the human: %s\n' "$(allowed_paths)"
   return 0
 }
@@ -3587,9 +3577,11 @@ plan_phase() {
   else
     round=1
     log "planning"
-    # what an earlier plan and its build left would pass as this one's, its marker included
+    # what an earlier plan and its build left would pass as this one's, its marker included.
+    # Only Factory's own names: a reviewer may leave a folder of theirs, review-probe say, on
+    # which rm fails and ends the run
     rm -f "${TASK_STATE:?}/state" "$TASK_STATE/allow-protected" "$WT/$RUN_DIR/plan.md" "$WT/$RUN_DIR/plan-changes.md"
-    rm -f "$WT/$RUN_DIR"/{plan-review,review,response,copilot}-* "$WT/$RUN_DIR"/gate-*.log
+    rm -f "$WT/$RUN_DIR"/{plan-review,review,response,copilot}-*.md "$WT/$RUN_DIR"/gate-*.log
     rm -rf "${WT:?}/$RUN_DIR/look" "$WT/$RUN_DIR/parts"
     write_plan "$PLAN_AGENT"
     mark written 1
@@ -3636,10 +3628,10 @@ build_phase() {
       return 0
     fi
   fi
+  # an earlier run's reviews, and its answers to them, would pass for this one's
+  rm -f "$WT/$RUN_DIR"/{review,response}-*.md
   ROUND=1
   while ((ROUND <= limit)); do
-    # a cut-off round's reviews, or an earlier run's answer to them, would pass for this one's
-    rm -f "$WT/$RUN_DIR/review-$ROUND.md" "$WT/$RUN_DIR/review-$ROUND-plan.md" "$WT/$RUN_DIR/response-$ROUND.md"
     gate_log="$WT/$RUN_DIR/gate-$ROUND.log"
     if ! gate_branch "$gate_log"; then
       ask "$BUILD_AGENT" "$(gate_fix_prompt "$gate_log")"

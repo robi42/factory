@@ -23,6 +23,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   that is not on origin. All three are now checked before a task is claimed.
 - A comment that bd did not take ended the run on the spot: a task that needed you sent no
   toast, and an approved one stayed open with its pull request up. It is a warning now.
+- After a rerun, the pull request listed the reviews of the run before as well, so that an
+  approved build could end on a REVISE. It now lists those of the last run only.
 - `--pr` ran the repo's pre-push hook as the run started, where Factory only checks that
   origin takes a push. The hook now runs for the push itself.
 

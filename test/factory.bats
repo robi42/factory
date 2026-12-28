@@ -1523,17 +1523,16 @@ IN
   printf 'the plan\n' >"$REPO/.factory/run/plan.md"
   run pr_body
   [[ $output == "details"* ]]
-  [[ $output == *"Bead toy-1."*"Gate: not run"*"<summary>Plan</summary>"*"the plan"* ]]
+  [[ $output == *"Bead toy-1."*"- Gate "*" passed"$'\n'*"<summary>Plan</summary>"*"the plan"* ]]
   TASK_DESC=""
   run pr_body
   [[ $output == "t"* ]]
   TASK_DESC="details"
-  : >"$REPO/.factory/run/gate-2.log"
   printf 'VERDICT: APPROVE\n' >"$REPO/.factory/run/review-2.md"
   printf 'VERDICT: REVISE\n' >"$REPO/.factory/run/review-2-plan.md"
   waive .factory/gate bin
   run pr_body
-  [[ $output == *"passed (gate-2)"*"review-2: APPROVE"*"review-2-plan: REVISE"*"Protected paths allowed by the human: .factory/gate, bin"* ]]
+  [[ $output == *"review-2: APPROVE"*"review-2-plan: REVISE"*"Protected paths allowed by the human: .factory/gate, bin"* ]]
 }
 
 @test "pr_body: a plan longer than GitHub takes is cut at a line, its open code block closed, and the rest of the description kept" {
@@ -2508,7 +2507,8 @@ IN
   }
   # a new plan is marked for round 1 before its review, for round 2 once revised; what the
   # build of an earlier one left to look at goes
-  mkdir -p "$run/look" "$run/parts" "$TASK_STATE"
+  mkdir -p "$run/look" "$run/parts" "$run/review-probe" "$TASK_STATE"
+  : >"$run/review-1.md"
   : >"$run/look/old.png"
   : >"$run/parts/1.md"
   : >"$TASK_STATE/cut" # the human's yes stays, as it stays on record in decisions.md
@@ -2519,11 +2519,13 @@ IN
   }
   : >"$TMP/n"
   printf '%s\n' REVISE APPROVE APPROVE APPROVE >"$TMP/verdicts"
-  run plan_phase "$TMP"
-  [ "$status" -eq 0 ]
+  (plan_phase "$TMP") >"$TMP/out" 2>&1 # not through run, which turns errexit off: an rm that fails ends the run
+  output=$(<"$TMP/out")
   [[ $output == *"planning"*"planned"*"cut at written 1"*"review plan-review-1.md at written 1"*"revised at written 1"*"review plan-review-2.md at written 2"*"to the human, at reviewed" ]]
   [ ! -e "$run/look" ]
   [ ! -e "$run/parts" ]
+  [ ! -e "$run/review-1.md" ]
+  [ -d "$run/review-probe" ] # a folder of a reviewer's own, on which rm would fail
   # a rerun at round 2: the plan and round 1's reviews stay, and nobody plans
   rm "$run/plan-review-2.md" "$run/plan-review-2-build.md"
   mark written 2
@@ -2861,6 +2863,27 @@ IN
   build_phase "$TMP" resume >"$TMP/out" 2>&1
   grep -q '^gated$' "$TMP/out"
   [ -z "$STALLED" ]
+}
+
+@test "build_phase: a rerun's rounds begin without an earlier run's reviews, which the pull request would show after its own" {
+  fake_task
+  WT=$TMP GATE=true BASE=main BRANCH=work MEMORY=""
+  REVIEW_AGENT=codex PLAN_AGENT=planner BUILD_AGENT=builder
+  FACTORY_ROUNDS=2
+  mkdir -p "$TMP/$RUN_DIR/review-probe" # a folder a reviewer made stays, and stops nothing
+  gate_branch() { :; }
+  guard_branch() { :; }
+  measured_base() { printf main; }
+  ask() { :; }
+  review_turn() { printf 'VERDICT: %s\n' "$(<"$TMP/verdict")" >"$3"; }
+  human_gate() { :; }
+  printf 'REVISE\n' >"$TMP/verdict"
+  build_phase "$TMP" resume # its rounds used up, the task is handed over
+  [ "$VERDICT" = REVISE ]
+  printf 'APPROVE\n' >"$TMP/verdict"
+  build_phase "$TMP" resume
+  run pr_checks
+  [ "$output" = "- Gate \`true\` passed"$'\n'"- review-1: APPROVE"$'\n'"- review-1-plan: APPROVE" ]
 }
 
 @test "work_state: a commit or a file newly changed shows; another edit to a file already changed does not" {
