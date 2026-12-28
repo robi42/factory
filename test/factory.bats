@@ -3311,14 +3311,9 @@ cut_ready() {
   [[ $output == *"usage: factory clean <repo> [bead-id] [--force]"* ]]
   [ "$(git -C "$REPO" branch --list 'factory/*' --format='%(refname:short)')" = "factory/toy-u" ]
   mkdir -p "$(task_state "$REPO" toy-u)"
-  # an earlier Factory's fetch of origin's main for the task, which the task's base names
-  git -C "$REPO" update-ref refs/factory/toy-u/upstream/main main
-  printf '%s refs/factory/toy-u/upstream/main\n' "$(git -C "$REPO" rev-parse main)" >"$(task_state "$REPO" toy-u)/base"
   run cmd_clean "$REPO" toy-u --force
   [[ $output == *"cleaned factory/toy-u"* ]]
   [ -z "$(git -C "$REPO" branch --list 'factory/*')" ]
-  run git -C "$REPO" rev-parse -q --verify refs/factory/toy-u/upstream/main
-  [ "$status" -eq 1 ]
   [ ! -e "$(task_state "$REPO" toy-u)" ] # a task of that id run again starts with no base or checks
 }
 
@@ -5889,7 +5884,6 @@ SH
   printf '%s refs/remotes/origin/docs/rain\n' "$(git -C "$REPO" rev-parse main)" >"$st/base" # after the pull request's rebase
   run context_of "$REPO"
   [ "${lines[-3]}" = docs/rain ]
-  printf '%s refs/factory/toy-1/upstream/docs/rain\n' "$(git -C "$REPO" rev-parse main)" >"$st/base" # as an earlier Factory recorded it
   run context_of "$REPO"
   [ "${lines[-3]}" = docs/rain ]
   rm "$st/base" # a task from before bases were recorded

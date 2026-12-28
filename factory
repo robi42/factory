@@ -1647,16 +1647,13 @@ base_ref() {
 }
 
 # recorded_base_branch -> the branch the task's recorded base was read from: refs/heads/<branch>
-# and a remote's refs/remotes/<remote>/<branch> alike name <branch>. So does
-# refs/factory/<id>/upstream/<branch>, where an earlier Factory kept its own fetch of origin's
-# base for a task: a task it started may record its base there; that line can go once none does.
+# and a remote's refs/remotes/<remote>/<branch> alike name <branch>.
 recorded_base_branch() {
   local ref
   read -r _ ref 2>/dev/null <"$TASK_STATE/base" || return 1
   [[ -n $ref ]] || return 1
   ref=${ref#refs/heads/}
   [[ $ref != refs/remotes/* ]] || ref=${ref#refs/remotes/*/}
-  [[ $ref != refs/factory/* ]] || ref=${ref#refs/factory/*/upstream/}
   printf '%s' "$ref"
 }
 
@@ -4514,12 +4511,7 @@ cmd_clean() {
       git -C "$repo" worktree prune
       git -C "$repo" branch -D "$branch" >/dev/null
       # Factory's state for the task: its base and checks would hold for the task run again.
-      # An earlier Factory kept its fetch of origin's base for a task in refs/factory/<id>/,
-      # which goes with the task: that line can go once the tasks it ran are cleaned.
-      if is_bead_id "$id"; then
-        rm -rf "$TASK_STATE"
-        git -C "$repo" for-each-ref --format='delete %(refname)' "refs/factory/$id/" | git -C "$repo" update-ref --no-deref --stdin
-      fi
+      if is_bead_id "$id"; then rm -rf "$TASK_STATE"; fi
       if [[ -n $status && $status != closed ]]; then
         why=merged
         ((force)) && why=dropped
