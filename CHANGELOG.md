@@ -5,8 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
+## [0.3.6] - 2026-12-28
 
+Upgrading from 0.3.5: `git pull && mise install` in Factory's checkout, between runs. Leave bd
+at 1.3.4: Beads 1.4 refuses a repo's task database until you migrate it, which cannot be
+undone, and Factory has not moved to it yet.
+
+### Added
 - A run records the versions of Herdr, Claude Code and Codex it starts on, in its `run`
   event in `events.jsonl`. The three move on several times within one version of Factory,
   and what had changed between two runs could not be read from the events: only the
@@ -26,7 +31,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   Never under `--auto`, where nobody is there to ask.
 
 ### Changed
-
 - A plan gets up to five review rounds, not three, and a note of yours starts them over, as
   one on the build does, until both reviewers approve; it bought one round, whose own
   objections took another note. The reviewers now read your answers to the planner's
@@ -50,7 +54,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   links to its page.
 
 ### Fixed
-
 - A reviewer near a Codex usage limit went on as GPT-6-Luna at medium effort. From 90% of a
   limit on, Codex offers that switch after a turn, chosen already, and the Enter of Factory's
   next prompt took it; the session then stayed on Luna after the limit reset, and Luna's
@@ -794,7 +797,8 @@ First tagged state.
 - Repo: MIT license, CI on GitHub Actions with pinned action SHAs and Dependabot, `just ci`
   applying shfmt, shellcheck, the guardrails, codespell and bats to Factory itself.
 
-[Unreleased]: https://github.com/robi42/factory/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/robi42/factory/compare/v0.3.6...HEAD
+[0.3.6]: https://github.com/robi42/factory/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/robi42/factory/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/robi42/factory/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/robi42/factory/compare/v0.3.2...v0.3.3
