@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- The pictures the builder saves of a result stayed in the task's worktree, so whoever judged
+  the pull request on GitHub did not see them. Factory now puts them on it as a comment, once
+  Copilot's rounds are over; a rerun adds those that are new or changed. This takes `gh` 2.99
+  or newer; with an older one the run goes on and tells you.
+
 ## [0.3.6] - 2026-12-28
 
 Upgrading from 0.3.5: `git pull && mise install` in Factory's checkout, between runs. Leave bd

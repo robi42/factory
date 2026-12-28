@@ -6331,6 +6331,87 @@ SH
   [[ $output == *"needs a human"*"origin's factory/toy-9 is not "*", the commit Factory checked and pushed"* ]]
 }
 
+@test "post_looks: the pictures of the result go on the pull request, each once, and those from before the last change say so" {
+  make_repo
+  fake_task
+  WT=$REPO PR_URL=https://example.invalid/pull/7
+  local look="$REPO/$RUN_DIR/look" body
+  mkdir -p "$TASK_STATE"
+  gh() { printf '%s\n' "$@" >"$TMP/gh.log"; }
+  post_looks # none saved: nothing to say
+  [ ! -e "$TMP/gh.log" ]
+  mkdir -p "$look/dark"
+  printf 'one' >"$look/dark/a window.PNG"
+  printf 'two' >"$look/narrow.png"
+  printf '12 ms a frame\n' >"$look/scroll.txt" # gh attaches no text
+  touch -t 202001010000 "$look/narrow.png"
+  run post_looks
+  [ "$status" -eq 0 ]
+  [[ $output == *"put 2 picture(s) of the result on the pull request"* ]]
+  body=$(
+    cat <<'B'
+<details open>
+<summary>Pictures of the result</summary>
+
+`dark/a window.PNG`
+
+![dark/a window.PNG](<.factory/run/look/dark/a window.PNG>)
+
+`narrow.png` (made before the last commit)
+
+![narrow.png](<.factory/run/look/narrow.png>)
+
+</details>
+B
+  )
+  [ "$(<"$TMP/gh.log")" = "$(printf '%s\n' pr comment "$PR_URL" --body "$body" \
+    --attach '.factory/run/look/dark/a window.PNG' --attach .factory/run/look/narrow.png)" ]
+  # a rerun has nothing to add, then the one that changed
+  rm "$TMP/gh.log"
+  post_looks
+  [ ! -e "$TMP/gh.log" ]
+  printf 'three' >"$look/narrow.png"
+  post_looks
+  [[ $(<"$TMP/gh.log") == *"--attach"$'\n'".factory/run/look/narrow.png" && $(<"$TMP/gh.log") != *PNG* ]]
+  # another pull request gets them all; one from before a rebase, which commits the same change
+  # anew, is no picture of older code
+  touch -t 202001010000 "$look/narrow.png"
+  git -C "$REPO" commit -q --amend --no-edit --date 2019-01-01T00:00:00
+  PR_URL=https://example.invalid/pull/8
+  post_looks
+  [[ $(<"$TMP/gh.log") == *PNG*narrow.png* && $(<"$TMP/gh.log") != *"before the last commit"* ]]
+}
+
+@test "post_looks: a gh that cannot attach them fails no run, and they are tried again" {
+  make_repo
+  fake_task
+  WT=$REPO PR_URL=https://example.invalid/pull/7
+  mkdir -p "$REPO/$RUN_DIR/look" "$TASK_STATE"
+  printf 'one' >"$REPO/$RUN_DIR/look/a.png"
+  gh() { # one that posted some of them says where, and what failed after that
+    printf 'https://example.invalid/pull/7#issuecomment-1\n'
+    printf 'unknown flag: --attach\n\nUsage:  gh pr comment [flags]\n' >&2
+    return 1
+  }
+  run post_looks
+  [ "$status" -eq 0 ]
+  [[ $output == *"not every picture of the result is on the pull request: unknown flag: --attach; they are in $REPO/$RUN_DIR/look" ]]
+  gh() { printf '%s\n' "$@" >"$TMP/gh.log"; }
+  post_looks
+  grep -qx .factory/run/look/a.png "$TMP/gh.log"
+}
+
+@test "pull_request: the pictures go on it last, after Copilot's rounds however they end, and without them" {
+  raise_pr() { PR_URL=https://example.invalid/pull/7 && printf 'raised\n' >>"$TMP/steps"; }
+  copilot_loop() { printf 'copilot\n' >>"$TMP/steps" && return 1; }
+  post_looks() { printf 'pictures\n' >>"$TMP/steps"; }
+  FACTORY_COPILOT=1
+  pull_request builder
+  FACTORY_COPILOT=0
+  pull_request builder
+  [ "$(<"$TMP/steps")" = $'raised\ncopilot\npictures\nraised\npictures' ]
+}
+
 @test "finish_task: hands over when the worktree holds fixes the pull request lacks" {
   make_repo
   add_origin

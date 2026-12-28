@@ -58,7 +58,8 @@ nearly all of them cached.
 1. **Plan.** The planner explores the repo and writes `plan.md`. If the task is ambiguous
    in a way that changes the design, or several features in one, it asks you first. For a
    change to how something looks, moves or responds, which no test judges, it plans pictures
-   or timings of the result, which the builder saves for the reviewers and for you.
+   or timings of the result, which the builder saves for the reviewers and for you; the
+   pictures go on the pull request too.
 2. **Plan review.** Codex and the builder each review the plan. If either objects, the
    planner revises and both check the revision, up to `FACTORY_PLAN_ROUNDS` rounds; an
    objection in the last round still gets its revision.
@@ -91,8 +92,9 @@ nearly all of them cached.
 - [mise](https://mise.jdx.dev), which installs the dev tools and
   [Beads](https://beads.gascity.com/) (`bd`) from `mise.toml`; `jq`, `git` 2.31
   or newer, `flock` (util-linux) for `fy next` and `fy queue`, `perl` for times in
-  `fy stats` that leave out the machine's sleep, and `gh` for pull requests, with a Copilot
-  subscription for the Copilot review they get (`--no-copilot` skips it).
+  `fy stats` that leave out the machine's sleep, and `gh` for pull requests (2.99 or newer
+  to put pictures on them), with a Copilot subscription for the Copilot review they get
+  (`--no-copilot` skips it).
 
 ## Install
 
@@ -301,6 +303,10 @@ review text. Fixes that do not reach the pull request, left uncommitted when the
 was locked, or failing the gate, hand the task over instead of closing it; `fy pr` checks
 and pushes them once they are committed. `--no-copilot` (or `FACTORY_COPILOT=0`) turns it
 off.
+
+Last, the pictures and videos the builder saved of the result go on the pull request as a
+comment; a rerun adds those that are new or changed. An upload cannot be taken back, and on
+a public repo everyone can see it.
 
 A run with `--pr` checks at its start, before it claims a bead, that origin takes a push
 without a prompt (a dry-run push, which sends nothing), so that a missing credential stops

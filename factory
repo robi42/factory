@@ -1995,13 +1995,43 @@ raise_pr() {
   metric pr url "$PR_URL"
 }
 
-# pull_request builder-agent: raise_pr, then Copilot's review rounds where they are on;
-# COPILOT_NOTE says how those ended
+# post_looks: the pictures and videos the builder saved of the result, as a comment on the pull
+# request, for whoever judges it there; other files gh does not attach. What is on it already
+# stays out, so that a rerun adds what is new or changed since. The mark for what was made before
+# the last commit goes by when that was written: the rebase just before made it anew.
+post_looks() {
+  local line name file sum body="" sums="" said args=()
+  while IFS= read -r line; do
+    name=${line% (made before the last commit)}
+    file=$RUN_DIR/look/$name
+    [[ ${name,,} == *.@(png|jpg|jpeg|gif|webp|svg|mp4|mov|webm) ]] || continue
+    sum=$(git hash-object --no-filters "$WT/$file") || continue
+    sum="$PR_URL $sum $name"
+    ! grep -qxF -- "$sum" "$TASK_STATE/pictured" 2>/dev/null || continue
+    args+=(--attach "$file")
+    body+=$'\n\n'"\`$name\`${line#"$name"}"$'\n\n'"![$name](<$file>)"
+    sums+=$sum$'\n'
+  done < <(looks "$WT/$RUN_DIR" %at)
+  ((${#args[@]})) || return 0
+  body=$'<details open>\n<summary>Pictures of the result</summary>'"$body"$'\n\n</details>'
+  if said=$(gh_wt pr comment "$PR_URL" --body "$body" "${args[@]}" 2>&1 >/dev/null); then
+    printf '%s' "$sums" >>"$TASK_STATE/pictured"
+    log "put $((${#args[@]} / 2)) picture(s) of the result on the pull request"
+  else
+    # those before the one that failed may be on it
+    warn "not every picture of the result is on the pull request: ${said%%$'\n'*}; they are in $WT/$RUN_DIR/look"
+  fi
+}
+
+# pull_request builder-agent: raise_pr, then Copilot's review rounds where they are on, then the
+# pictures of what came of it all; COPILOT_NOTE says how the rounds ended
 pull_request() {
   COPILOT_NOTE=""
   raise_pr "$1"
-  ((FACTORY_COPILOT)) || return 0
-  copilot_loop "$1" "$PR_URL" || warn "Copilot loop ended without a clean review: $COPILOT_NOTE; see $PR_URL"
+  if ((FACTORY_COPILOT)); then
+    copilot_loop "$1" "$PR_URL" || warn "Copilot loop ended without a clean review: $COPILOT_NOTE; see $PR_URL"
+  fi
+  post_looks
 }
 
 # pushed_holds: 0 when origin's copy of the branch is the commit Factory pushed; one an agent
@@ -2872,11 +2902,12 @@ protected_named() {
     | awk 'tolower($0) !~ /^(and|or|none)?$/ && !seen[$0]++'
 }
 
-# looks dir -> the pictures and timings the builder saved in the run dir's look/, a line each,
-# those marked that were made before the last commit, so perhaps of other code
+# looks dir [date] -> the pictures and timings the builder saved in the run dir's look/, a line
+# each, those marked that were made before the last commit, so perhaps of other code; by the
+# commit's date, or by the one git's log gives for that format
 looks() {
   local file made last
-  last=$(git -C "$WT" log -1 --format=%ct 2>/dev/null) || last=0
+  last=$(git -C "$WT" log -1 --format="${2:-%ct}" 2>/dev/null) || last=0
   while IFS= read -r file; do
     made=$(date -r "$1/look/$file" +%s 2>/dev/null) || continue
     if ((made < last)); then printf '%s (made before the last commit)\n' "$file"; else printf '%s\n' "$file"; fi
