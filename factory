@@ -356,13 +356,16 @@ settle_dialogs() {
 # may not run what is Factory's or the human's to run (permissions.deny, a check on its
 # commands, not a sandbox): a push, which would put unchecked commits in the pull request, gh,
 # and Factory itself, whose approve would answer the human's gate. A hook runs outside these
-# rules.
+# rules. The name factory goes with each of its commands: where Claude Code cannot take a shell
+# command apart, it looks for a rule's words anywhere in it, and what the agents write to
+# .factory/run/ would be denied.
 dialog_hooks() {
   jq -n --arg cmd "$(printf '%q dialog-hook %s %q %q %q' "$FACTORY_HOME/factory" "$1" "$TASK_ID" "$WT/$RUN_DIR" "$TASK_STATE")" \
     --arg self "$FACTORY_HOME/factory" \
+    --arg commands "run next queue pr add tasks init look approve reject abort clean check stats status doctor dialog-hook" \
     '[{hooks: [{type: "command", command: $cmd}]}] as $h | ($h | map(. + {matcher: "AskUserQuestion"})) as $q
      | {hooks: {PreToolUse: $q, PostToolUse: $q, Stop: $h},
-        permissions: {deny: ["git push", "gh", "fy", "factory", $self] | map("Bash(\(.):*)")}}'
+        permissions: {deny: (["git push", "gh", "fy", $self] + ($commands / " " | map("factory " + .)) | map("Bash(\(.):*)"))}}'
 }
 
 # set_color agent colour: Claude Code's /color tints the session's prompt line, which is how

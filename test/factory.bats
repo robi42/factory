@@ -1285,8 +1285,17 @@ P
   [ "$(jq -r '.hooks.Stop[0].matcher // "every turn"' <<<"$output")" = "every turn" ]
   [ "$(jq -r '.hooks.Stop[0].hooks[0].command' <<<"$output")" = "$TMP/my\\ factory/factory dialog-hook plan toy-9 $TMP/wt-9/.factory/run $TMP/task" ]
   [ "$(jq -r '[.hooks[][0].hooks[0].command] | unique | length' <<<"$output")" -eq 1 ]
-  # what is Factory's or the human's to run, the agent may not
-  [ "$(jq -r '.permissions.deny | join(",")' <<<"$output")" = "Bash(git push:*),Bash(gh:*),Bash(fy:*),Bash(factory:*),Bash($FACTORY_HOME/factory:*)" ]
+  # what is Factory's or the human's to run, the agent may not: factory with each of its commands,
+  # as a rule for the bare name can refuse what an agent writes to .factory/run/
+  local deny c commands
+  deny=$(jq -r '.permissions.deny | join(",")' <<<"$output")
+  [[ $deny == "Bash(git push:*),Bash(gh:*),Bash(fy:*),Bash($FACTORY_HOME/factory:*),Bash(factory run:*),"* ]]
+  [[ $deny != *"Bash(factory:*)"* ]]
+  mapfile -t commands < <(usage | sed -nE 's/^ *factory ([a-z]+)( .*)?$/\1/p' | grep -vx help)
+  ((${#commands[@]} > 10))
+  for c in "${commands[@]}" dialog-hook; do
+    [[ ,$deny, == *",Bash(factory $c:*),"* ]]
+  done
 }
 
 @test "dialog-hook: Factory's approval dialog answers the gate as approve, reject and abort do; other answers are recorded" {

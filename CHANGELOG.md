@@ -52,6 +52,9 @@ Upgrading from 0.3.6: `git pull && mise install` in Factory's checkout, between 
   stalled one; a Codex limit whose message starts with "Try again at" had no known end; a
   repo without `.git/info/`, as from a git template of your own, could not start a task; and
   planning a task again failed on a folder that a reviewer had left in `.factory/run/`.
+- A command that wrote an agent's answer to `.factory/run/` could be refused as if it ran
+  Factory: a builder could not save its reply to the reviews and its new pictures, and stopped
+  to ask you. The rule that keeps the agents from running Factory now lets such commands pass.
 - Some messages gave the wrong reason: every claim that bd refused read as a closed task, an
   agent restarted for a changed setting as one that Herdr restored, and a mistyped repo as
   one without an origin. And `fy check` ran the whole gate before it said that its base is
