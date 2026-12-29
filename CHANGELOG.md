@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- The pictures of a result had to be looked for in the worktree by hand. `fy look` opens them
+  in your desktop's viewer, and so does `l` at the build approval in Factory's terminal. A key
+  of Herdr's can do it from the pane that asks for your approval (see Optional extras in the
+  README).
 - The pictures the builder saves of a result stayed in the task's worktree, so whoever judged
   the pull request on GitHub did not see them. Factory now puts them on it as a comment, once
   Copilot's rounds are over; a rerun adds those that are new or changed. This takes `gh` 2.99

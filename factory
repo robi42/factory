@@ -47,6 +47,8 @@ GATE_LOG_TAIL=40
 # files that look like tests, for the tests-required guardrail: a small repo's test.sh or
 # tests.py is one, and a test_ file in any language
 TEST_PATH_RE='(^|/)(tests?|spec|specs|__tests__|bats)/|(^|/)tests?(_[^/]*)?\.[a-z]+$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|Tests?\.(java|kt|scala|cs|swift)$|_spec\.rb$|\.bats$'
+# pictures and videos by their names in lower case: what gh attaches and a viewer opens
+PICTURE_RE='[.](png|jpe?g|gif|webp|svg|mp4|mov|webm)$'
 
 # ---------------------------------------------------------------- output ----
 TAG=$'\033[34m[factory]\033[0m' # log's prefix, shared with the prompts that must not end the line
@@ -79,6 +81,7 @@ usage() {
   row 'factory add     <repo> ["title" [description]]' 'file a task; no title opens your editor (or reads stdin)'
   row 'factory tasks   <repo> [--all | bd list args...]' 'open tasks: in progress, then in the order next takes them'
   row 'factory init    <repo> [bd init args...]' 'lean bd init with a short prefix, detect the gate, AGENTS.md stub'
+  row 'factory look    <repo> <bead-id>' 'open the pictures the builder saved of the result'
   row 'factory approve <repo> <bead-id> [--allow-protected]' 'approve the plan or build; --allow-protected (plan only) allows the protected paths it names'
   row "factory reject  <repo> <bead-id> '<note>'" 'send a note back; the plan or build comes back revised'
   row 'factory abort   <repo> <bead-id>' 'abort the task at its waiting plan or build'
@@ -2000,7 +2003,7 @@ post_looks() {
   while IFS= read -r line; do
     name=${line% (made before the last commit)}
     file=$RUN_DIR/look/$name
-    [[ ${name,,} == *.@(png|jpg|jpeg|gif|webp|svg|mp4|mov|webm) ]] || continue
+    [[ ${name,,} =~ $PICTURE_RE ]] || continue
     sum=$(git hash-object --no-filters "$WT/$file") || continue
     sum="$PR_URL $sum $name"
     ! grep -qxF -- "$sum" "$TASK_STATE/pictured" 2>/dev/null || continue
@@ -2630,6 +2633,7 @@ terminal_answer() {
         return "$SHOW_AGAIN"
       fi
       ;;
+    l | L) [[ $role != build ]] || open_pictures "$dir" ;;
     r | R)
       ! answered_in_pane || return "$NO_ANSWER"
       printf 'typing %s\n' "$$" >"$TASK_STATE/waiting" # the answer comes from this terminal now
@@ -2648,7 +2652,7 @@ terminal_answer() {
       return 3
       ;;
   esac
-  printf '%s %s? ' "$TAG" "$(approval_keys "$role")" >&2 # only the keys shown mean anything; ask again in place
+  printf '%s %s? ' "$TAG" "$(approval_keys "$role" "$dir")" >&2 # only the keys shown mean anything; ask again in place
   return "$NO_ANSWER"
 }
 
@@ -2657,10 +2661,12 @@ answered_in_pane() {
   [[ -e $TASK_STATE/approved || -e $TASK_STATE/aborted || -e $TASK_STATE/again || -s $TASK_STATE/reject.md ]]
 }
 
-# approval_keys plan|build -> the keys the gate takes, as a terminal shows them
+# approval_keys plan|build dir -> the keys the gate takes, as a terminal shows them
 approval_keys() {
   if [[ $1 == plan ]]; then
     printf '%s, %s, %s, %s or %s' "$(key a)" "$(key p)" "$(key r)" "$(key v)" "$(key b)"
+  elif [[ -n $(pictures "$2") ]]; then
+    printf '%s, %s, %s or %s' "$(key a)" "$(key r)" "$(key l)" "$(key b)"
   else
     printf '%s, %s or %s' "$(key a)" "$(key r)" "$(key b)"
   fi
@@ -2720,6 +2726,7 @@ show_dialog() {
     said=${said:+Plan $said.}
   elif [[ -n $(looks "$3") ]]; then
     said="Pictures or timings of the result are in"$'\n'"$3/look"
+    [[ -z $(pictures "$3") ]] || said+=$'\n'"To open them, run factory look in a shell there."
   fi
   out=$(herdr agent prompt "$2" "$(gate_dialog_prompt "$1" "$named" "$said")" 2>&1) \
     || warn "$2: no approval dialog: $(herr_msg "$out")"
@@ -2806,10 +2813,10 @@ pause_for_pane_reply() { sleep 5; }
 role_of() { case $1 in plan) printf planner ;; *) printf builder ;; esac; }
 
 # key letter: an approval key, coloured by what it does for a human at a terminal: approving
-# green, revising and reviewing again yellow, aborting red
+# green, revising and reviewing again yellow, looking cyan, aborting red
 key() {
   local c=32
-  case $1 in r | v) c=33 ;; b) c=31 ;; esac
+  case $1 in r | v) c=33 ;; l) c=36 ;; b) c=31 ;; esac
   if [[ -t 2 ]]; then
     printf '\033[1;%sm%s\033[0m' "$c" "$1"
   else
@@ -2907,10 +2914,41 @@ looks() {
   done < <(cd "$1/look" 2>/dev/null && find . -type f | sed 's|^\./||' | sort)
 }
 
+# pictures dir -> the paths of the pictures and videos among the looks, a line each
+pictures() {
+  [[ -d $1/look ]] || return 0
+  find "$1/look" -type f | sort | awk -v re="$PICTURE_RE" 'tolower($0) ~ re'
+}
+
+# open_pictures dir: opens the pictures in the desktop's viewer: xdg-open takes one, the first,
+# from which most viewers step on to the others of its folder, macOS's open takes them all. The
+# viewer goes on by itself, as the gate goes on listening; one that fails within a second is
+# told. 1 when nothing opened.
+open_pictures() {
+  local files opener pid
+  mapfile -t files < <(pictures "$1")
+  if ((${#files[@]} == 0)); then
+    warn "no pictures in $1/look"
+    return 1
+  fi
+  if command -v xdg-open >/dev/null; then
+    opener=(xdg-open "${files[0]}")
+  else
+    opener=(open "${files[@]}")
+  fi
+  nohup "${opener[@]}" </dev/null >/dev/null 2>&1 &
+  pid=$!
+  sleep 1
+  if ! kill -0 "$pid" 2>/dev/null && ! wait "$pid"; then
+    warn "${opener[0]} could not open the pictures; they are in $1/look"
+    return 1
+  fi
+}
+
 # show_for_approval plan|build dir: the plan, or the branch's commits and diff stat and the
 # pictures and timings of the result, with the keys to answer
 show_for_approval() {
-  local n said color=never width=80 a p r v b esc="" base
+  local n said color=never width=80 a p r v b esc="" base look="" keys
   a=$(key a) p=$(key p) r=$(key r) v=$(key v) b=$(key b)
   [[ ! -e $2/hooks-$1.json ]] || esc=", after Esc on its dialog," # keys typed into the dialog answer it
   printf '\n%s ' "$TAG" >&2
@@ -2943,7 +2981,12 @@ show_for_approval() {
     } 2>/dev/null | sed 's/^/    /' >&2 || warn "could not show the branch"
     said=$(looks "$2")
     [[ -z $said ]] || printf '\n%s what the builder saved of the result to look at, in %s:\n\n%s\n' "$TAG" "$2/look" "    ${said//$'\n'/$'\n'    }" >&2
-    printf '\n%s [%s]pprove (look at the worktree or talk to the builder%s first if you like), [%s]evise with a note, a[%s]ort? (%s/%s/%s) ' "$TAG" "$a" "$esc" "$r" "$b" "$a" "$r" "$b" >&2
+    keys=$a/$r/$b
+    if [[ -n $(pictures "$2") ]]; then
+      look=" [$(key l)]ook at the pictures,"
+      keys=$a/$r/$(key l)/$b
+    fi
+    printf '\n%s [%s]pprove (look at the worktree or talk to the builder%s first if you like), [%s]evise with a note,%s a[%s]ort? (%s) ' "$TAG" "$a" "$esc" "$r" "$look" "$b" "$keys" >&2
   fi
 }
 
@@ -4302,6 +4345,19 @@ cmd_approve() {
   fi
 }
 
+# cmd_look repo bead-id: what the builder saved of the task's result to look at, listed as for the
+# approval, and its pictures opened
+cmd_look() {
+  local run said
+  WT=$(worktree_of "$1" "$2")
+  [[ -n $WT ]] || die "no worktree for task $2 in $1"
+  run=$WT/$RUN_DIR
+  said=$(looks "$run")
+  [[ -n $said ]] || die "nothing of $2 to look at yet; where its plan asks for pictures or timings of the result, the builder saves them in $run/look"
+  printf '%s:\n\n%s\n' "$run/look" "    ${said//$'\n'/$'\n'    }"
+  open_pictures "$run"
+}
+
 # cmd_reject repo bead-id note
 cmd_reject() {
   local state
@@ -4611,7 +4667,7 @@ main() {
   if (($# > 0)); then shift; fi
   [[ $cmd != next ]] || DIE_STATUS=4 # its checks below come before its claim (cmd_next)
   case $cmd in
-    tasks | approve | reject | abort | stats | dialog-hook) ;; # these read no knob
+    tasks | look | approve | reject | abort | stats | dialog-hook) ;; # these read no knob
     *)
       for a in "$@"; do # the first non-flag argument names the repo, or a worktree of it (check)
         if [[ $a != --* ]]; then
@@ -4656,6 +4712,13 @@ main() {
       (($# >= 1)) || die "usage: factory init <repo> [bd init args...]"
       need_all bd jq
       cmd_init "$@"
+      ;;
+    look)
+      u="usage: factory look [<repo> <bead-id>]  (without them in a task's worktree)"
+      task_args "$@" || die "$u"
+      set -- "${TARGS[@]}"
+      (($# == 2)) || die "$u"
+      cmd_look "$1" "$2"
       ;;
     approve)
       u="usage: factory approve [<repo> <bead-id>] [--allow-protected]  (without them in a task's worktree)"

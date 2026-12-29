@@ -2384,6 +2384,94 @@ IN
   [ "$status" -eq 3 ]
 }
 
+# viewer name [command]: an opener on the PATH that notes in $TMP/opened what it is given, a line
+# each, then runs the command
+viewer() {
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/opened"\n%s\n' "$TMP" "${2:-}" >"$TMP/bin/$1"
+  chmod +x "$TMP/bin/$1"
+  [[ :$PATH: == *":$TMP/bin:"* ]] || PATH=$TMP/bin:$PATH
+}
+
+@test "look: what the builder saved is listed, and its pictures opened in the desktop's viewer" {
+  make_repo
+  task_worktree
+  viewer xdg-open
+  local look="$TMP/wt-9/.factory/run/look"
+  run cmd_look "$REPO" toy-9
+  [ "$status" -eq 1 ]
+  [[ $output == *"nothing of toy-9 to look at yet"*"$look"* ]]
+  run cmd_look "$REPO" toy-8
+  [ "$status" -eq 1 ]
+  [[ $output == *"no worktree for task toy-8"* ]]
+  mkdir -p "$look/dark"
+  printf '12 ms a frame\n' >"$look/a-scroll.txt"
+  run cmd_look "$REPO" toy-9 # timings are listed; no viewer opens them
+  [ "$status" -eq 1 ]
+  [[ $output == "$look:"$'\n\n    a-scroll.txt\n'*"no pictures in $look"* ]]
+  [ ! -e "$TMP/opened" ]
+  printf 'png' >"$look/dark/a window.PNG"
+  printf 'png' >"$look/narrow.png"
+  touch -t 202001010000 "$look/narrow.png"
+  run cmd_look "$REPO" toy-9
+  [ "$status" -eq 0 ]
+  [[ $output == "$look:"$'\n\n    a-scroll.txt\n    dark/a window.PNG\n    narrow.png (made before the last commit)' ]]
+  [ "$(<"$TMP/opened")" = "$look/dark/a window.PNG" ] # xdg-open takes one file
+  # the command, for a named task and for the one whose worktree it runs in
+  rm "$TMP/opened"
+  "$BATS_TEST_DIRNAME/../factory" look "$REPO" toy-9
+  [ -e "$TMP/opened" ]
+  rm "$TMP/opened"
+  (cd "$look" && "$BATS_TEST_DIRNAME/../factory" look)
+  [ -e "$TMP/opened" ]
+  run "$BATS_TEST_DIRNAME/../factory" look "$REPO"
+  [ "$status" -eq 1 ]
+  [[ $output == *"usage: factory look"* ]]
+}
+
+@test "open_pictures: a viewer still open does not hold Factory up, one that fails is told, and macOS's open gets every picture" {
+  mkdir -p "$TMP/look"
+  printf 'png' >"$TMP/look/a.png"
+  printf 'png' >"$TMP/look/b.png"
+  viewer xdg-open "exit 3"
+  run open_pictures "$TMP"
+  [ "$status" -eq 1 ]
+  [[ $output == *"xdg-open could not open the pictures; they are in $TMP/look"* ]]
+  viewer xdg-open "exec sleep 30"
+  local began=$SECONDS
+  open_pictures "$TMP" 3>&-
+  ((SECONDS - began < 10))
+  kill "$!"
+  viewer open
+  command() { [[ $* != "-v xdg-open" ]] && builtin command "$@"; }
+  open_pictures "$TMP"
+  [ "$(<"$TMP/opened")" = "$TMP/look/a.png"$'\n'"$TMP/look/b.png" ]
+}
+
+@test "build approval: l opens the pictures and the gate goes on asking; it is offered where there are some" {
+  make_repo
+  fake_task
+  on_work_branch
+  FACTORY_APPROVAL=ask
+  viewer xdg-open
+  run human_gate build builder "$TMP" <<<$'l\na'
+  [ "$status" -eq 0 ]
+  [[ $output != *"ook at the pictures"* ]]
+  [[ $output == *"no pictures in $TMP/look"*"a, r or b?"* ]]
+  mkdir "$TMP/look"
+  printf 'png' >"$TMP/look/a.png"
+  run human_gate build builder "$TMP" <<<$'l\na'
+  [ "$status" -eq 0 ]
+  [[ $output == *"[l]ook at the pictures, a[b]ort? (a/r/l/b)"*"a, r, l or b?"* ]]
+  [ "$(<"$TMP/opened")" = "$TMP/look/a.png" ]
+  rm "$TMP/opened"
+  plan_ready # nothing to look at there
+  run human_gate plan planner "$TMP" <<<$'l\na'
+  [ "$status" -eq 0 ]
+  [[ $output == *"a, p, r, v or b?"* ]]
+  [ ! -e "$TMP/opened" ]
+}
+
 @test "prompts: agents reply with what they write; reviews name their step and round" {
   fake_task
   WT=$TMP
@@ -2467,7 +2555,11 @@ IN
   asking() { return 1; }
   printf '{}' >"$run/hooks-build.json"
   show_dialog build builder "$run"
-  [[ $(<"$TMP/herdr.log") == *$'header "fy build", text "Pictures or timings of the result are in\n'"$run/look"$'\n\nApprove the build for toy-1, or type a note'* ]]
+  [[ $(<"$TMP/herdr.log") == *$'header "fy build", text "Pictures or timings of the result are in\n'"$run/look"$'\nTo open them, run factory look in a shell there.\n\nApprove the build for toy-1, or type a note'* ]]
+  rm -r "$run/look/dark" # timings alone, which no viewer opens
+  : >"$TMP/herdr.log"
+  show_dialog build builder "$run"
+  [[ $(<"$TMP/herdr.log") == *$'are in\n'"$run/look"$'\n\nApprove the build for toy-1, or type a note'* ]]
   rm -r "$run/look"
   : >"$TMP/herdr.log"
   show_dialog build builder "$run"

@@ -176,6 +176,7 @@ fy next    --pr --auto ~/src/app             # open a PR when approved; skip bot
 fy run     --fresh ~/src/app ap-k3x          # plan and build again, on the commits it has
 
 # while a run waits for your approval: its dialog in the agent's pane, or from any terminal
+fy look    ~/src/app ap-k3x                  # open the pictures the builder saved of the result
 fy approve ~/src/app ap-k3x                  # add --allow-protected when the plan must touch protected files
 fy reject  ~/src/app ap-k3x 'keep it in one module'  # a note: it comes back revised
 fy abort   ~/src/app ap-k3x                  # end the run; fy run takes the task up again
@@ -271,8 +272,9 @@ approve, `r` revise with a note, `b` abort. A note goes to the builder and start
 rounds over: up to `FACTORY_ROUNDS` more of gate, guardrails and reviews, as the reviewers
 often object to what it changed, until both approve and you are asked again. Where the
 plan asked for pictures or timings of the result, Factory lists them and marks those made
-before the last commit. Look at them and at the worktree, or talk to the builder in its
-pane after Esc on its dialog, first if you like.
+before the last commit; `l`, or `fy look` in any shell in the worktree, opens the pictures.
+Look at them and at the worktree, or talk to the builder in its pane after Esc on its
+dialog, first if you like.
 
 **Merge.** On approval the bead is closed, unless bd keeps it open for an open blocker or
 child, which Factory then tells you, and you get a toast; the branch, named
@@ -706,6 +708,17 @@ for anyone with access to it.
 your PATH, the plan is rendered in the terminal instead of printed as-is. The look is glow's
 own: its config (`glow config`) picks the style, a built-in one or a JSON of your own, for
 example a Nord one to match your terminal theme.
+
+**The pictures of a result, with one key.** A key of Herdr's can run `fy look` from any pane
+of the task's workspace, also while the builder's dialog asks for your approval. In Herdr's
+`config.toml`:
+
+```toml
+[[keys.command]]
+key = "prefix+i"
+type = "shell"
+command = 'fy look || herdr notification show "fy look: no pictures here"'
+```
 
 **Tabs of your own beside the agents.** `FACTORY_WORKSPACE_SCRIPT` names a command, set in
 your environment or a repo's `.factory/env`, that Factory runs once in each workspace it
