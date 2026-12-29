@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Runs on Herdr](https://img.shields.io/badge/runs%20on-Herdr-8b5cf6.svg)](https://herdr.dev/tui/)
 
-A simple, lean software factory on [Herdr](https://herdr.dev/tui/): one task in, one reviewed branch out.
+A simple, lean software factory on [Herdr](https://herdr.dev/tui/): tasks in, reviewed solutions out.
 
 Factory takes a coding task through a plan, a build and a review of each, by Claude Code
 and Codex side by side in Herdr, a terminal workspace manager for AI coding agents, and
