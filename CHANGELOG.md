@@ -5,7 +5,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.3.7] - 2026-12-29
+## [0.3.7] - 2026-12-31
 
 Upgrading from 0.3.6: `git pull && mise install` in Factory's checkout, between runs. Leave bd at
 1.3.4: Beads 1.4 migrates a repo's tasks for good, and Factory has not moved to it yet.
